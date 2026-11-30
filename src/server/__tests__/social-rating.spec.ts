@@ -49,7 +49,7 @@ test('awards one point per giver and original group message; ranks the last 30 d
     const register = (name: string | string[], fn: Function) => {
       for (const key of [name].flat()) handlers.set(key, fn);
     };
-    const config = { ...findModule('social-rating')!.defaultConfig };
+    const config: Record<string, unknown> = { ...findModule('social-rating')!.defaultConfig, noticeDeleteSeconds: 0 };
     const runtime = new SocialRatingRuntime(
       db as never,
       { isTargeted: async () => true, getEffectiveConfig: async () => config } as never,

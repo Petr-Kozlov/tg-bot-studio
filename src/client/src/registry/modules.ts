@@ -1319,7 +1319,7 @@ export const MODULES: ModuleEntry[] = [
     category: 'Community & Moderation',
     description: 'Личная коллекция наград за рейтинг, помощь, общение и реакции.',
     chatScoped: true,
-    pageType:'config',configFields:[{key:'notifyUnlock',type:'switch',label:'Сообщать в чате о новых ачивках'},{key:'unlockHtml',type:'switch',label:'HTML-разметка уведомления'},{key:'unlockText',type:'textarea',label:'Подпись под картинкой ачивки',help:'Доступны {name}, {title}, {description}, {opened}, {total}. При включённой HTML-разметке используйте <b> для жирного текста, <i> для курсива и <tg-emoji emoji-id="…">🎮</tg-emoji> для эмодзи.'},{key:'unlockButton',type:'text',label:'Кнопка коллекции (пусто — без кнопки)'},{key:'launchUrl',type:'text',label:'Ссылка Telegram Mini App'}],docs:{overview:['Коллекция участника'],setup:['Подключите чат и создайте награды.'],troubleshooting:[]},
+    pageType:'config',configFields:[{key:'notifyUnlock',type:'switch',label:'Сообщать в чате о новых ачивках'},{key:'noticeDeleteSeconds',type:'number',label:'Удалять уведомление через (секунд, 0 — не удалять)',help:'По умолчанию 60, максимум 86400 (сутки). Меньшее нуля или нечисловое значение — 60.'},{key:'unlockHtml',type:'switch',label:'HTML-разметка уведомления'},{key:'unlockText',type:'textarea',label:'Подпись под картинкой ачивки',help:'Доступны {name}, {title}, {description}, {opened}, {total}. При включённой HTML-разметке используйте <b> для жирного текста, <i> для курсива и <tg-emoji emoji-id="…">🎮</tg-emoji> для эмодзи.'},{key:'unlockButton',type:'text',label:'Кнопка коллекции (пусто — без кнопки)'},{key:'launchUrl',type:'text',label:'Ссылка Telegram Mini App'}],docs:{overview:['Коллекция участника'],setup:['Подключите чат и создайте награды.'],troubleshooting:[]},
   },
   {
     key: 'social-rating',
@@ -1333,6 +1333,7 @@ export const MODULES: ModuleEntry[] = [
       { key: 'minusText', label: 'Сообщение за /minus', type: 'textarea', help: '{name} — имя участника, {reason} — причина штрафа.' },
       { key: 'undoMinusText', label: 'Сообщение за /undo_minus', type: 'textarea', help: '{name} — имя участника, {reason} — первоначальная причина штрафа.' },
       { key: 'notifyReactionAward', label: 'Сообщать в чате о балле за реакцию', type: 'switch' },
+      { key: 'noticeDeleteSeconds', label: 'Удалять сообщение о начислении через (секунд, 0 — не удалять)', type: 'number', help: 'По умолчанию 60, максимум 86400 (сутки). Меньшее нуля или нечисловое значение — 60.' },
       {"key":"awardText","label":"Сообщение о начислении · {name} — кто получает, {giver} — кто благодарит","type":"textarea"},
       {"key":"balanceText","label":"Ответ /rating · {name}, {score}","type":"textarea"},
       {"key":"topTitle","label":"Заголовок /toprating","type":"text"},

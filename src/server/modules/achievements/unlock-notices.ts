@@ -1,6 +1,7 @@
 import { GrammyError, InputFile, type Context } from 'grammy';
 import { Logger } from '@nestjs/common';
 import { escapeHtml } from '../../common/utils/telegram-text.util';
+import { scheduleNoticeDelete } from '../../common/utils/notice-delete.util';
 import { iconFile } from './achievement-icons';
 import type { Prisma } from '@prisma/client';
 import type { PrismaService } from '../../database/prisma.service';
@@ -109,8 +110,10 @@ export async function sendUnlockNotices(c: Context, db: PrismaService) {
     }
     const send = async (text: string, formatted: boolean) => {
       const format = formatted ? { parse_mode: 'HTML' as const } : {};
-      if (photo) await c.replyWithPhoto(photo, { ...options, ...format, caption: text });
-      else await c.reply(text, { ...options, ...format });
+      const sent = photo
+        ? await c.replyWithPhoto(photo, { ...options, ...format, caption: text })
+        : await c.reply(text, { ...options, ...format });
+      scheduleNoticeDelete(c.api, batch.chat, sent.message_id, config);
     };
     if (html) {
       try {

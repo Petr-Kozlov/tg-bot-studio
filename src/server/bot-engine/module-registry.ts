@@ -273,7 +273,7 @@ export const MODULE_REGISTRY: readonly ModuleDefinition[] = [
     category: 'Community & Moderation',
     description: 'Личная коллекция наград за рейтинг, помощь, общение и реакции.',
     chatScoped: true,
-    defaultConfig:{launchUrl:'',notifyUnlock:false,unlockHtml:false,unlockText:'🏆 {name} открывает ачивку «{title}»!\n{description}\nОткрыто: {opened} из {total}.',unlockButton:'Посмотреть все ачивки'},
+    defaultConfig:{launchUrl:'',notifyUnlock:false,noticeDeleteSeconds:60,unlockHtml:false,unlockText:'🏆 {name} открывает ачивку «{title}»!\n{description}\nОткрыто: {opened} из {total}.',unlockButton:'Посмотреть все ачивки'},
   },
   {
     key: 'social-rating',
@@ -281,7 +281,7 @@ export const MODULE_REGISTRY: readonly ModuleDefinition[] = [
     category: 'Community & Moderation',
     description: 'Баллы за ответ с благодарностью или реакцию 🙏. /rating — баланс, /toprating — топ за 30 дней.',
     chatScoped: true,
-    defaultConfig: {"minusText":"−1 к рейтингу: {name}. Причина: {reason}","undoMinusText":"Штраф отменён. Балл восстановлен.","notifyReactionAward":false,"reactionEmoji":"🙏","awardText":"✨ {name} получает +1 к социальному рейтингу! От кого: {giver}.","balanceText":"Социальный рейтинг · {name}: {score}","topTitle":"Социальный рейтинг за 30 дней","topRow":"{medal} {name} — {score}","rankMedals":"🥇 🥈 🥉","emptyText":"Пока нет благодарностей."},
+    defaultConfig: {"minusText":"−1 к рейтингу: {name}. Причина: {reason}","undoMinusText":"Штраф отменён. Балл восстановлен.","notifyReactionAward":false,"noticeDeleteSeconds":60,"reactionEmoji":"🙏","awardText":"✨ {name} получает +1 к социальному рейтингу! От кого: {giver}.","balanceText":"Социальный рейтинг · {name}: {score}","topTitle":"Социальный рейтинг за 30 дней","topRow":"{medal} {name} — {score}","rankMedals":"🥇 🥈 🥉","emptyText":"Пока нет благодарностей."},
   },
   {
     key: 'rules',

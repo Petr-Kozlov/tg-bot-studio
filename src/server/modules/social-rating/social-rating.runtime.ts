@@ -1,4 +1,5 @@
 import { captureUnlocks } from '../achievements/unlock-notices';
+import { scheduleNoticeDelete } from '../../common/utils/notice-delete.util';
 import { ratingStandings } from './rating-standings';
 import { Prisma } from '@prisma/client';
 import { socialScore } from './social-score';
@@ -80,7 +81,10 @@ export class SocialRatingRuntime extends BotModuleHandler {
             name: awards[0].recipient_name,
             giver: giver.first_name,
           });
-          if (body) await c.reply(body, { reply_parameters: { message_id: event.message_id } });
+          if (body) {
+            const sent = await c.reply(body, { reply_parameters: { message_id: event.message_id } });
+            scheduleNoticeDelete(c.api, event.chat.id, sent.message_id, cfg);
+          }
         }
       }
       await next();
@@ -206,11 +210,15 @@ export class SocialRatingRuntime extends BotModuleHandler {
           ON CONFLICT (bot_id, chat_id, message_id, giver) DO NOTHING`,
         );
         if (added) {
-          const body = format(await options(c.chat.id), 'awardText', {
+          const cfg = await options(c.chat.id);
+          const body = format(cfg, 'awardText', {
             name: user.first_name,
             giver: c.from.first_name,
           });
-          if (body) await c.reply(body, { reply_parameters: { message_id: original.message_id } });
+          if (body) {
+            const sent = await c.reply(body, { reply_parameters: { message_id: original.message_id } });
+            scheduleNoticeDelete(c.api, c.chat.id, sent.message_id, cfg);
+          }
         }
       }
       await next();
