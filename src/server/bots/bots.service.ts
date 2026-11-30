@@ -632,6 +632,7 @@ export class BotsService {
         );
         if (m.moduleKey === 'ai-assistant') {
           delete parsedConfig.apiKey;
+          delete parsedConfig.chatApiKey;
         }
         return {
           moduleKey: m.moduleKey,
