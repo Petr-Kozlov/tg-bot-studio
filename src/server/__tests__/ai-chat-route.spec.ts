@@ -57,6 +57,20 @@ test('coding follow-ups, odd settings and URLs with a query stay on the main pro
   expect(seen.map((c) => c.provider)).toEqual(['groq', 'groq', 'groq']);
 });
 
+test('raw mode sends only the member text without prompt or history', async () => {
+  const sent: Array<[AiConfig, unknown]> = [];
+  const service = new AiAssistantService({ listDocs: async () => [], startGroupCall: async () => 'id', endGroupCall: async () => undefined } as never, {} as never, {} as never);
+  Object.assign(service, { callOpenAiCompatible: async (cfg: AiConfig, history: unknown) => { sent.push([cfg, history]); return { finishReason: 'stop', reply: 'ok', usage: null }; } });
+  const raw = { ...base, rawMode: true, freshFacts: true, systemPrompt: 'persona' };
+  await service.groupAnswer(raw, [{ role: 'user', content: 'старое' }, { role: 'assistant', content: 'ответ' },
+    { role: 'user', content: 'Исходное сообщение: текст\nВопрос участника: привет' }], actor);
+  await service.postComment(raw, 'пост', { ...actor, postKey: 'p' });
+  expect(sent.map(([cfg, history]) => [cfg.systemPrompt, cfg.model, history])).toEqual([
+    ['', 'little', [{ role: 'user', content: 'привет' }]],
+    ['', 'little', [{ role: 'user', content: 'пост' }]],
+  ]);
+});
+
 test('channel comments use the chat endpoint', async () => {
   const { service, seen } = setup();
   await service.postComment(base, 'новый пост', { ...actor, postKey: 'p' });
