@@ -27,6 +27,7 @@ test('reads addressed documents and uncached bot replies and sends updated origi
   });
   registerGroupChat(bot,'-100',{} as AiConfig,{
     isConfigured:()=>true, postComment:async()=>'',
+    spontaneousAvailable:async()=>false,
     groupAnswer:async(_config,_turns,_actor,_image,file)=>{
       expect(file?.content).toBe(original);
       return 'EDIT\n{"edits":[{"before":"timeout(10)","after":"nextFrame()"}]}';

@@ -1,5 +1,6 @@
 import { expect, test } from 'bun:test';
 import { AiAssistantService, type AiConfig } from '../modules/ai-assistant/ai-assistant.service';
+import { asksForDrawing } from '../modules/ai-assistant/generated-file';
 
 const base = {
   provider: 'groq', apiKey: 'groq-key', model: 'main', gameModel: 'games', codeModel: 'coder', visionModel: 'vision',
@@ -31,6 +32,55 @@ test('code, game and image requests stay on the main provider', async () => {
   expect(seen.map((c) => [c.provider, c.apiKey, c.model])).toEqual([
     ['groq', 'groq-key', 'coder'], ['groq', 'groq-key', 'games'], ['groq', 'groq-key', 'vision'],
   ]);
+});
+
+test.each([
+  ['нарисуй иконку', true], ['создай картинку', true], ['сгенерируй иллюстрацию', true],
+  ['сделай логотип', true], ['создай векторный рисунок', true], ['напиши SVG', true],
+  ['нарисуй кота', true], ['generate an illustration', true], ['сделай игру змейка', false],
+  ['напиши функцию на python для создания картинки', false], ['что такое SVG?', false], ['как нарисовать логотип?', false],
+] as const)('detects drawing intent in "%s"', (question, expected) => {
+  expect(asksForDrawing(question)).toBe(expected);
+});
+
+test('drawing uses its own model and output budget on the main provider', async () => {
+  const { service, seen } = setup();
+  const turns = [{ role: 'user' as const, content: 'Исходное сообщение: пример\nВопрос участника: нарисуй иконку' }];
+  const drawing = { ...base, drawModel: ' qwen ', codeMaxTokens: 3000 };
+  await service.groupAnswer({ ...drawing, drawMaxTokens: 850.9 }, turns, actor);
+  await service.groupAnswer({ ...drawing, drawMaxTokens: 0 }, turns, actor);
+  await service.groupAnswer(drawing, turns, actor);
+  await service.groupAnswer({ ...drawing, drawModel: ' ' }, turns, actor);
+  await service.groupAnswer(drawing, [{ role: 'user', content: 'нарисуй кота' }], actor);
+  expect(seen.map((c) => [c.provider, c.apiKey, c.model, c.maxTokens])).toEqual([
+    ['groq', 'groq-key', 'qwen', 850], ['groq', 'groq-key', 'qwen', 1000],
+    ['groq', 'groq-key', 'qwen', 1000], ['groq', 'groq-key', 'coder', 3000], ['groq', 'groq-key', 'qwen', 1000],
+  ]);
+});
+
+test('drawing generation does not retry after spending its output budget', async () => {
+  const { service } = setup();
+  const reply = 'FILE: drawing.svg\n<svg>';
+  let calls = 0;
+  Object.assign(service, {
+    callOpenAiCompatible: async () => { calls++; return { finishReason: 'length', reply, usage: null }; },
+  });
+  expect(await service.groupAnswer({ ...base, drawModel: 'qwen' }, [{ role: 'user', content: 'нарисуй SVG' }], actor)).toBe(reply);
+  expect(calls).toBe(1);
+});
+
+test('drawing settings leave games, documents, vision and spontaneous routing intact', async () => {
+  const { service, seen } = setup();
+  const config = { ...base, drawModel: 'qwen', drawMaxTokens: 1000, codeMaxTokens: 3000, gameMaxTokens: 3500, maxTokens: 500 };
+  const drawing = [{ role: 'user' as const, content: 'нарисуй SVG' }];
+  await service.groupAnswer(config, [{ role: 'user', content: 'сделай игру змейка с логотипом' }], actor);
+  await service.groupAnswer(config, drawing, actor, undefined, { name: 'notes.txt', content: 'source', game: false });
+  await service.groupAnswer(config, drawing, actor, 'data:image/png;base64,AA==');
+  await service.groupAnswer(config, drawing, { ...actor, spontaneous: true });
+  expect(seen.map((c) => [c.model, c.maxTokens])).toEqual([
+    ['games', 3500], ['coder', 3000], ['vision', 3000], ['main', 500],
+  ]);
+  expect(seen[3].systemPrompt).toContain('Ты сам решил вклиниться в разговор, тебя не звали.');
 });
 
 test('incomplete chat settings never reuse the main key', async () => {

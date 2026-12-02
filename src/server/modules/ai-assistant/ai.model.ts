@@ -1,9 +1,20 @@
 import { randomUUID } from 'node:crypto';
+import { Prisma } from '@prisma/client';
 import { collection } from '../achievements/achievement.service';
 import { socialScore } from '../social-rating/social-score';
 import { Injectable } from '@nestjs/common';
 import { PrismaService } from '../../database/prisma.service';
 import type { AiChatHistoryMessage, AiKnowledgeDocEntity } from './ai.entity';
+
+function spontaneousQuota(bot: string, chat: string, now: number, perHour?: number | string) {
+  const requested = typeof perHour === 'string' && perHour.trim() !== '' ? Number(perHour) : perHour;
+  const limit = typeof requested === 'number' && requested >= 1 && requested <= 20 ? Math.floor(requested) : 2;
+  const hourAgo = new Date(now - 60 * 60_000).toISOString();
+  const pauseCutoff = new Date(now - Math.floor((60 * 60_000) / limit)).toISOString();
+  return Prisma.sql`(SELECT COUNT(*) < ${limit} AND COALESCE(MAX(created_at) < ${pauseCutoff}, 1)
+    FROM group_ai_usage WHERE bot_id=${bot} AND chat_id=${chat}
+    AND created_at>=${hourAgo} AND post_key LIKE 'initiative:%')`;
+}
 
 /**
  * Model managing AiChatHistory and AiKnowledgeDoc entities via Prisma.
@@ -27,22 +38,23 @@ export class AiModel {
     return rows[0] ? Number(rows[0].id) : undefined;
   }
 
+  async spontaneousAvailable(bot: string, chat: string, perHour?: number) {
+    const [row] = await this.prisma.$queryRaw<{ available: number }[]>`
+      SELECT ${spontaneousQuota(bot, chat, Date.now(), perHour)} AS available`;
+    return Boolean(row.available);
+  }
+
   async startGroupCall(
-    a: { bot: string; chat: string; user: number; message: number; postKey?: string; spontaneous?: boolean },
+    a: { bot: string; chat: string; user: number; message: number; postKey?: string; spontaneous?: boolean; perHour?: number },
     model: string,
   ) {
     const id = randomUUID();
     if (a.spontaneous) {
-      const now = new Date();
-      const midnight = now.toISOString().slice(0, 10) + 'T00:00:00.000Z';
-      const cutoff = new Date(+now - 2 * 3600000).toISOString();
+      const now = Date.now();
       const reserved = await this.prisma.$executeRaw`INSERT OR IGNORE INTO group_ai_usage
         (id,bot_id,chat_id,user_id,message_id,model,created_at,status,post_key)
-        SELECT ${id},${a.bot},${a.chat},${String(a.user)},${a.message},${model},${now.toISOString()},'pending',${'initiative:' + a.message}
-        WHERE (SELECT COUNT(*) FROM group_ai_usage WHERE bot_id=${a.bot} AND chat_id=${a.chat}
-          AND post_key LIKE 'initiative:%' AND created_at>=${midnight}) < 2
-        AND NOT EXISTS (SELECT 1 FROM group_ai_usage WHERE bot_id=${a.bot} AND chat_id=${a.chat}
-          AND post_key LIKE 'initiative:%' AND created_at>=${cutoff})`;
+        SELECT ${id},${a.bot},${a.chat},${String(a.user)},${a.message},${model},${new Date(now).toISOString()},'pending',${'initiative:' + a.message}
+        WHERE ${spontaneousQuota(a.bot, a.chat, now, a.perHour)}`;
       return reserved ? id : null;
     }
     const inserted = await this.prisma

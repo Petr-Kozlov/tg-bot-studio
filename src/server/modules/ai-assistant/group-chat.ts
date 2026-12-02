@@ -14,7 +14,7 @@ export function registerGroupChat(
   bot: Bot,
   chat: string | undefined,
   config: AiConfig,
-  ai: Pick<AiAssistantService, 'groupAnswer' | 'postComment' | 'isConfigured'> & Partial<Pick<AiAssistantService, 'usernameCandidate'>>,
+  ai: Pick<AiAssistantService, 'groupAnswer' | 'postComment' | 'isConfigured' | 'spontaneousAvailable'> & Partial<Pick<AiAssistantService, 'usernameCandidate'>>,
   botId: string,
 ) {
   if (!chat) return;
@@ -102,7 +102,8 @@ export function registerGroupChat(
         !ai.isConfigured(config)
       )
         return;
-      const mention = (msg.entities ?? msg.caption_entities)?.find(
+      const entities = msg.entities ?? msg.caption_entities;
+      const mention = entities?.find(
         (e) =>
           e.type === 'mention' &&
           body.slice(e.offset, e.offset + e.length).toLowerCase() ===
@@ -126,9 +127,13 @@ export function registerGroupChat(
       const document = msg.document ?? source?.document;
       const replyToBotFile = source?.from?.id === ctx.me.id && !!source.document;
       const spontaneous = !mention && !(memory && addressed) && !followup && !history.length && !replyToBotFile;
-      if (spontaneous && (!config.spontaneousReplies || msg.reply_to_message || !msg.text ||
-          msg.entities?.some(e => ['mention', 'text_mention', 'bot_command'].includes(e.type)) ||
-          body.length < 24 || !body.trimEnd().endsWith('?') || Math.random() >= 0.05)) return;
+      if (
+        spontaneous && (
+          !config.spontaneousReplies || msg.reply_to_message || msg.document ||
+          entities?.some(e => ['mention', 'text_mention', 'bot_command'].includes(e.type)) ||
+          (msg.photo?.length ? config.spontaneousPhotos !== true || msg.has_media_spoiler === true : !msg.text || msg.text.trim().length < 15)
+        )
+      ) return;
       const text = (
         mention
           ? body.slice(0, mention.offset) + body.slice(mention.offset + mention.length)
@@ -140,16 +145,19 @@ export function registerGroupChat(
         reply_parameters: { message_id: msg.message_id },
         ...(msg.is_topic_message ? { message_thread_id: msg.message_thread_id } : {}),
       };
-      const usageCutoff = now - windowMs;
-      for (const [id, times] of usage) if (times[times.length - 1] <= usageCutoff) usage.delete(id);
-      const times = (usage.get(ctx.from.id) ?? []).filter((t) => t > usageCutoff);
-      if (times.length >= requestLimit) return;
-      if (!spontaneous) usage.set(ctx.from.id, [...times, now]);
+      if (!spontaneous) {
+        const usageCutoff = now - windowMs;
+        for (const [id, times] of usage) if (times[times.length - 1] <= usageCutoff) usage.delete(id);
+        const times = (usage.get(ctx.from.id) ?? []).filter((t) => t > usageCutoff);
+        if (times.length >= requestLimit) return;
+        usage.set(ctx.from.id, [...times, now]);
+      }
       const original = !history.length && (source?.text || source?.caption);
       const content = [
         original && 'Исходное сообщение: ' + original.slice(0, 2000),
         msg.quote?.text && 'Выделенная цитата: ' + msg.quote.text.slice(0, 1000),
-        (original || msg.quote ? 'Вопрос участника: ' : '') + (text.slice(0, 4096) || 'Что на картинке?'),
+        (original || msg.quote ? 'Вопрос участника: ' : '') +
+          (text.slice(0, 4096) || (spontaneous ? 'Участник поделился фото без подписи.' : 'Что на картинке?')),
       ].filter(Boolean).join('\n');
       const turns: ChatMessage[] = [...history, { role: 'user', content }];
       const editingSaved = !document && !photos?.length && saved?.game && edit && !asksForGame(text);
@@ -157,6 +165,7 @@ export function registerGroupChat(
       if (editingSaved && saved.requirements.length) turns.splice(0, 0, { role: 'user', content: 'Ранее запрошенные свойства игры: ' + saved.requirements.join('; ') });
       let answer: string;
       try {
+        if (spontaneous && !(await ai.spontaneousAvailable(botId, chat, config.spontaneousPerHour))) return;
         let image: string | undefined;
         if (document) {
           const ownGame = !msg.document && replyToBotFile && source?.reply_markup?.inline_keyboard.flat().some(button =>
@@ -165,7 +174,7 @@ export function registerGroupChat(
         }
         if (!document && photos?.length) {
           if (!config.visionModel?.trim() && config.provider !== 'groq' || config.provider === 'gemini') {
-            await ctx.reply('Для этого чата ещё не настроен разбор фотографий.', options);
+            if (!spontaneous) await ctx.reply('Для этого чата ещё не настроен разбор фотографий.', options);
             return;
           }
           const photo = [...photos].reverse().find(p => p.width <= 1600 && (p.file_size ?? 0) <= 4_000_000) ?? photos[0];
@@ -212,7 +221,7 @@ export function registerGroupChat(
             message: msg.message_id,
             memberStatus: member?.status,
             memberTag: msg.sender_tag || (member && 'custom_title' in member ? member.custom_title : undefined),
-            ...(spontaneous ? { spontaneous: true } : {}),
+            ...(spontaneous ? { spontaneous: true, perHour: config.spontaneousPerHour } : {}),
           }, image, attachment)
         ).trim();
       } catch (error) {

@@ -23,6 +23,7 @@ test('documents and games use the source thread, and only complete games get a s
     const outputs = ['GAME: game.html\n' + html + '\nEND_FILE', 'FILE: notes.md\n# План\nEND_FILE', 'GAME: game.html\n<html>'];
     registerGroupChat(bot, '-100', { gameOrigin: 'https://games.example' } as AiConfig, {
       isConfigured: () => true, postComment: async () => '',
+      spontaneousAvailable: async () => false,
       groupAnswer: async (_, _turns, actor) => {
         expect(actor.memberTag).toBe('Художник');
         expect(actor.memberStatus).toBe('administrator');

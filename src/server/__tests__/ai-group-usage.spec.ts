@@ -1,4 +1,4 @@
-import { expect, test } from 'bun:test';
+import { expect, spyOn, test } from 'bun:test';
 import { readFileSync } from 'node:fs';
 import { PrismaClient } from '@prisma/client';
 import { PrismaLibSql } from '@prisma/adapter-libsql';
@@ -52,10 +52,46 @@ test('group AI usage records one request per message and separates actors and mi
         expect(
           await model.startGroupCall({ ...actor, message: 41, postKey: 'album:1' }, '20b'),
         ).toBeNull();
-        const unsolicited = { ...actor, spontaneous: true, message: 50 };
-        expect(await model.startGroupCall(unsolicited, '20b')).toBeTruthy();
-        expect(await model.startGroupCall({ ...unsolicited, message: 51 }, '20b')).toBeNull();
-        expect(await model.startGroupCall({ ...actor, message: 52 }, '20b')).toBeTruthy();
+        const unsolicited = { ...actor, spontaneous: true, perHour: 2, message: 50 };
+        const start = Date.UTC(2026, 11, 1, 23, 45);
+        const minute = 60_000;
+        const clock = spyOn(Date, 'now').mockReturnValue(start);
+        try {
+          expect(await model.spontaneousAvailable(actor.bot, actor.chat, 2)).toBe(true);
+          expect(await model.spontaneousAvailable(actor.bot, actor.chat, 2)).toBe(true);
+          expect(await model.startGroupCall(unsolicited, '20b')).toBeTruthy();
+          expect(await model.spontaneousAvailable(actor.bot, actor.chat, 2)).toBe(false);
+          expect(await model.startGroupCall({ ...unsolicited, message: 51 }, '20b')).toBeNull();
+          expect(await model.spontaneousAvailable(actor.bot, '-2', 2)).toBe(true);
+          expect(await model.startGroupCall({ ...actor, message: 52 }, '20b')).toBeTruthy();
+
+          clock.mockReturnValue(start + 30 * minute);
+          expect(await model.spontaneousAvailable(actor.bot, actor.chat, 2)).toBe(false);
+          expect(await model.startGroupCall({ ...unsolicited, message: 51 }, '20b')).toBeNull();
+          clock.mockReturnValue(start + 30 * minute + 1);
+          expect(await model.spontaneousAvailable(actor.bot, actor.chat, 2)).toBe(true);
+          expect(await model.startGroupCall({ ...unsolicited, message: 51 }, '20b')).toBeTruthy();
+          clock.mockReturnValue(start + 60 * minute + 2);
+          expect(await model.spontaneousAvailable(actor.bot, actor.chat, 2)).toBe(true);
+          expect(await model.startGroupCall({ ...unsolicited, message: 53 }, '20b')).toBeTruthy();
+
+          const otherChat = { ...unsolicited, chat: '-2', perHour: 3 };
+          clock.mockReturnValue(start);
+          expect(await model.startGroupCall(otherChat, '20b')).toBeTruthy();
+          clock.mockReturnValue(start + 21 * minute);
+          for (const invalid of [undefined, 0, 21, NaN]) {
+            expect(await model.spontaneousAvailable(actor.bot, otherChat.chat, invalid)).toBe(false);
+          }
+          expect(await model.startGroupCall({ ...otherChat, message: 51 }, '20b')).toBeTruthy();
+          clock.mockReturnValue(start + 59 * minute);
+          expect(await model.spontaneousAvailable(actor.bot, otherChat.chat, 2)).toBe(false);
+          expect(await model.startGroupCall({ ...otherChat, perHour: 2, message: 52 }, '20b')).toBeNull();
+          clock.mockReturnValue(start + 60 * minute + 1);
+          expect(await model.spontaneousAvailable(actor.bot, otherChat.chat, 2)).toBe(true);
+          expect(await model.startGroupCall({ ...otherChat, perHour: 2, message: 52 }, '20b')).toBeTruthy();
+        } finally {
+          clock.mockRestore();
+        }
         throw rollback;
       })
       .catch((e) => {

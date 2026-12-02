@@ -5,11 +5,23 @@ export function asksForGame(question: string): boolean {
   return action.test(question) && genre.test(question);
 }
 
+const drawingSubject = /иконк|картинк|иллюстраци|вектор|логотип|\b(?:icon|image|logo)\b/iu;
+
+export function asksForDrawing(question: string): boolean {
+  if (/html|страниц|сайт|лендинг|\b(?:page|website|landing)\b/iu.test(question)) return false;
+  if (/скрипт|программ|функци|(?:^|[^\p{L}])код(?!\p{L})|\b(?:python|javascript|typescript|script|code|program)\b/iu.test(question)) return false;
+  if (/(?:как\s+(?:мне\s+)?(?:нарисовать|сделать|создать|написать|сгенерировать)|\bhow to (?:draw|make|create|generate)\b)/iu.test(question)) return false;
+  if (/(?:созда|сдела|напиш|сгенер)\p{L}*\s+(?:мне\s+)?(?:код|скрипт|функци\p{L}*|программу)(?!\p{L})|\b(?:write|create|generate|make)\s+(?:(?:a|some)\s+)?(?:code|script|function|program)\b/iu.test(question)) return false;
+  if (/(?:^|[^\p{L}])нарисуй(?:те)?(?!\p{L})/iu.test(question)) return true;
+  const create = /созда|сдела|напиш|нарисова|сгенер|постро|\b(?:build|create|generate|draw|make)\b/iu;
+  return create.test(question) && (drawingSubject.test(question) || /рисун(?:ок|к)|\b(?:svg|illustration|drawing|vector)\b/iu.test(question));
+}
+
 export function usesCodeModel(question: string): boolean {
   const coding = /(?:^|[^\p{L}\p{N}_])(?:код(?:а|у|ом|е)?|скрипт\p{L}*|функци\p{L}*|верстк\p{L}*|вёрстк\p{L}*|алгоритм\p{L}*|регулярк\p{L}*|стектрейс|html|css|svg|javascript|typescript|python|sql|jsx?|tsx?|code|debug|refactor|implementation|c#|c\+\+)(?![\p{L}\p{N}_])/iu;
   if (coding.test(question) || /файл|\bfile\b/iu.test(question)) return true;
   const create = /созда|сдела|напиш|нарису|сгенер|исправ|реализ|добав|доработ|почин|сверста|постро|build|create|generate|draw|fix|implement|make/iu;
-  return create.test(question) && /игр|игор|крестики|змейк|иконк|картинк|иллюстраци|вектор|логотип|\b(?:game|icon|image|logo)\b/iu.test(question);
+  return create.test(question) && (drawingSubject.test(question) || /игр|игор|крестики|змейк|\bgame\b/iu.test(question));
 }
 
 export const gameAssets = 'Для 3D доступен Three.js как обычный script https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js (глобальный THREE), для jQuery https://cdnjs.cloudflare.com/ajax/libs/jquery/3.7.1/jquery.min.js. Картинки можно загружать по HTTPS; для WebGL нужны CORS и запасной материал при ошибке текстуры. Другие библиотеки доступны по версионированным адресам cdnjs.cloudflare.com/ajax/libs/.';

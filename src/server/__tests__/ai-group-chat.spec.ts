@@ -27,6 +27,7 @@ test.each([[undefined, undefined, 100, 30], [3, 7, 3, 7]] as const)(
         throw Error('unexpected channel comment');
       },
       isConfigured: () => configured,
+      spontaneousAvailable: async () => false,
       groupAnswer: async (_cfg, turns, actor) => {
         expect(actor.chat).toBe('-100');
         expect(actor.user).toBeGreaterThan(0);
@@ -112,6 +113,7 @@ test('comments on an automatic channel copy in its discussion thread, skips manu
     { commentChannelPosts: true } as AiConfig,
     {
       isConfigured: () => true,
+      spontaneousAvailable: async () => false,
       groupAnswer: async () => {
         throw Error('Unexpected group turn');
       },
@@ -168,6 +170,7 @@ test('sends the replied-to text and quote, and reads direct and quoted photos on
   });
   registerGroupChat(bot, '-100', { provider: 'groq' } as AiConfig, {
     isConfigured: () => true,
+    spontaneousAvailable: async () => false,
     postComment: async () => '',
     groupAnswer: async (_, turns, _actor, image) => {
       inputs.push({ content: turns[turns.length - 1].content, image });
@@ -201,31 +204,72 @@ test('sends the replied-to text and quote, and reads direct and quoted photos on
   }
 });
 
-test('spontaneous selection answers an open question, skipping commands and direct conversations', async () => {
+test('spontaneous selection checks quota before fetching photos and only responds to eligible messages', async () => {
   const bot = new Bot('42:test', {
     botInfo: { id: 42, is_bot: true, username: 'GameDevBot', first_name: 'Bot' } as never,
   });
-  bot.api.config.use(async () => ({ ok: true, result: { message_id: 100 } }) as never);
-  const selected: number[] = [];
-  registerGroupChat(bot, '-100', { spontaneousReplies: true } as AiConfig, {
+  let photoLookups = 0;
+  let downloads = 0;
+  let available = false;
+  let quotaChecks = 0;
+  bot.api.config.use(async (_, method) => {
+    if (method === 'getFile') {
+      photoLookups++;
+      return { ok: true, result: { file_path: 'photos/test.jpg' } } as never;
+    }
+    return { ok: true, result: { message_id: 100 } } as never;
+  });
+  const selected: { message: number; content: string; image?: string }[] = [];
+  registerGroupChat(bot, '-100', { provider: 'groq', spontaneousReplies: true, spontaneousPhotos: true, spontaneousPerHour: 3 } as AiConfig, {
     isConfigured: () => true, postComment: async () => '',
-    groupAnswer: async (_, _turns, actor) => {
+    spontaneousAvailable: async (...args) => {
+      expect(args).toEqual(['fixture', '-100', 3]);
+      quotaChecks++;
+      return available;
+    },
+    groupAnswer: async (_, turns, actor, image) => {
       expect(actor.spontaneous).toBe(true);
-      selected.push(actor.message);
+      expect(actor.perHour).toBe(3);
+      selected.push({ message: actor.message, content: turns[0].content, image });
       return 'Ответ';
     },
   }, 'fixture');
-  const original = Math.random;
+  const original = globalThis.fetch;
   try {
-    Math.random = () => 0;
+    globalThis.fetch = Object.assign(async () => { downloads++; return new Response('abc'); }, { preconnect: original.preconnect });
     const base = { chat: { id: -100, type: 'supergroup' }, date: 1, from: { id: 5, is_bot: false } };
-    const text = 'Кто сталкивался с такой проблемой в Unity?';
-    const variants = [{ text }, { text: '/report ' + text }, { text: 'спасибо' },
-      { text, reply_to_message: { ...base, message_id: 70, text: 'Предыдущая реплика' } }];
-    for (const [i, variant] of variants.entries())
-      await bot.handleUpdate({ update_id: i + 1, message: { ...base, message_id: i + 1, ...variant } } as never);
-    expect(selected).toEqual([1]);
+    let id = 0;
+    const send = async (variant: object) => {
+      id++;
+      await bot.handleUpdate({ update_id: id, message: { ...base, message_id: id, ...variant } } as never);
+    };
+    const text = 'Показал проект!';
+    const photo = [{ file_id: 'photo', width: 100, height: 100, file_size: 3 }];
+    await send({ photo });
+    expect(quotaChecks).toBe(1);
+    expect(photoLookups).toBe(0);
+    expect(downloads).toBe(0);
+    expect(selected).toEqual([]);
+
+    available = true;
+    const variants = [
+      { text: text.slice(0, 14) }, { text: '/report ' + text },
+      { text, reply_to_message: { ...base, message_id: 70, text: 'Предыдущая реплика' } },
+      { document: { file_id: 'document' }, caption: text },
+      { text: text + ' @someone', entities: [{ type: 'mention', offset: 16, length: 8 }] },
+      { photo, caption: text, caption_entities: [{ type: 'text_mention', offset: 0, length: 7, user: base.from }] },
+      { photo, caption: text + ' /help', caption_entities: [{ type: 'bot_command', offset: 16, length: 5 }] },
+      { text }, { photo },
+    ];
+    for (const variant of variants) await send(variant);
+    expect(quotaChecks).toBe(3);
+    expect(photoLookups).toBe(1);
+    expect(downloads).toBe(1);
+    expect(selected).toEqual([
+      { message: 9, content: text, image: undefined },
+      { message: 10, content: 'Участник поделился фото без подписи.', image: 'data:image/jpeg;base64,YWJj' },
+    ]);
   } finally {
-    Math.random = original;
+    globalThis.fetch = original;
   }
 });
