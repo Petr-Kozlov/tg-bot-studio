@@ -470,9 +470,11 @@ export default function CrudPage({
                 <RefreshIcon fontSize="small" />
               </IconButton>
             </Tooltip>
-            <Button variant="contained" startIcon={<AddIcon />} onClick={openCreate}>
-              {t('actions.add')}
-            </Button>
+            {resource.allowCreate !== false && (
+              <Button variant="contained" startIcon={<AddIcon />} onClick={openCreate}>
+                {t('actions.add')}
+              </Button>
+            )}
           </Stack>
         }
       />

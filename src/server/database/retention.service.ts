@@ -73,17 +73,32 @@ export class RetentionService implements OnModuleInit, OnApplicationShutdown {
 
       const passes: Array<[string, number, () => Promise<number>]> = [];
 
-      const aiCutoff = lt(this.window('RETENTION_AI_CHAT_DAYS', DEFAULTS.aiChatDays));
+      const aiDays = this.window('RETENTION_AI_CHAT_DAYS', DEFAULTS.aiChatDays);
+      const aiCutoff = lt(aiDays);
       if (aiCutoff) {
-        passes.push([
-          'ai_chat_history',
-          DEFAULTS.aiChatDays,
-          () =>
-            this.prisma.aiChatHistory
-              .deleteMany({ where: { createdAt: { lt: aiCutoff } } })
-              .then((r) => r.count),
-        ]);
+        passes.push(
+          [
+            'ai_chat_history',
+            aiDays,
+            () => this.prisma.aiChatHistory.deleteMany({ where: { createdAt: { lt: aiCutoff } } }).then(r => r.count),
+          ],
+          [
+            'ai_chat_messages',
+            aiDays,
+            () => this.prisma.aiChatMessage.deleteMany({ where: { createdAt: { lt: aiCutoff } } }).then(r => r.count),
+          ],
+        );
       }
+
+      // Expire unused budgets while keeping deletion markers that invalidate on-disk history.
+      passes.push([
+        'ai_member_extractions',
+        2,
+        () =>
+          this.prisma.aiMemberExtraction
+            .deleteMany({ where: { deletedAt: null, updatedAt: { lt: Date.now() - 2 * 86_400_000 } } })
+            .then((r) => r.count),
+      ]);
 
       const supportCutoff = lt(this.window('RETENTION_SUPPORT_DAYS', DEFAULTS.supportMessagesDays));
       if (supportCutoff) {

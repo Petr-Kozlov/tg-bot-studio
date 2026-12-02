@@ -86,12 +86,14 @@ export interface CrudField {
  * @property {CrudColumn[]} columns - Table columns.
  * @property {CrudField[]} formFields - Create/edit dialog fields.
  * @property {Record<string, unknown>} initialForm - Blank form values.
+ * @property {boolean} [allowCreate] - Whether the resource accepts new rows.
  */
 export interface CrudResource {
   endpoint: string;
   columns: CrudColumn[];
   formFields: CrudField[];
   initialForm: Record<string, unknown>;
+  allowCreate?: boolean;
 }
 
 /**
@@ -899,6 +901,9 @@ export const MODULES: ModuleEntry[] = [
       { key:'commentChannelPosts', type:'switch',label:'Комментировать новые посты связанного канала' },
       { key:'groupOwnerId', type:'text',label:'Telegram ID владельца для групповых ответов' },
       { key: 'groupMentions', type:'switch', label:'Только в привязанной группе: упоминания и ответы ассистенту' },
+      { key: 'memberMemory', type: 'switch', label: 'Помнить участников (профиль из их сообщений)', help: 'Автосбор работает только с OpenAI-совместимыми провайдерами. Gemini не поддерживается.' },
+      { key: 'profileModel', type: 'text', label: 'Модель для памяти об участниках', help: 'По умолчанию openai/gpt-oss-20b для Groq, основная модель для других провайдеров.' },
+      { key: 'chatContextMessages', type: 'number', label: 'Сообщений чата в контексте', help: '0 — выключено. Включайте явно: бот будет хранить последние N сообщений группы.' },
       { key: 'groupRequestLimit', type: 'number', label: 'Обращений к AI на участника', help: 'Общий лимит для переписки, файлов и игр в группе.' },
       { key: 'groupWindowMinutes', type: 'number', label: 'Период лимита (минуты)', help: 'Скользящее окно: каждое обращение освобождает место через указанное число минут.' },
       {
@@ -960,6 +965,36 @@ export const MODULES: ModuleEntry[] = [
         'Voice transcription needs an OpenAI-compatible /audio/transcriptions endpoint; OpenRouter does not expose one, so set transcriptionModel against a compatible provider (OpenAI, Groq, local Whisper).',
         'Knowledge retrieval and tool context run in private chats only; group messages are not answered.',
       ],
+    },
+  },
+  {
+    key: 'ai-member-profiles',
+    name: 'Профили участников',
+    category: 'Automation & Monetization',
+    description: 'Память AI-ассистента об участниках привязанной группы.',
+    pageType: 'crud',
+    crud: {
+      endpoint: '/bots/{botId}/ai-assistant/profiles',
+      allowCreate: false,
+      columns: [
+        { key: 'chat_id', label: 'ID чата' },
+        { key: 'user_id', label: 'ID участника' },
+        { key: 'display_name', label: 'Имя' },
+        { key: 'username', label: 'Username' },
+        { key: 'address_as', label: 'Обращение' },
+        { key: 'facts', label: 'Факты' },
+        { key: 'updated_at', label: 'Обновлён' },
+      ],
+      formFields: [
+        { key: 'address_as', label: 'Обращение', type: 'text', help: 'До 40 символов.' },
+        { key: 'facts_lines', label: 'Факты', type: 'textarea', help: 'По одному факту на строку, до 12 фактов по 120 символов.' },
+      ],
+      initialForm: { address_as: '', facts_lines: '' },
+    },
+    docs: {
+      overview: ['Просмотр, правка и удаление памяти AI-ассистента об участниках группы.'],
+      setup: ['Включите «Помнить участников» в настройках AI-ассистента для автоматического сбора фактов.'],
+      troubleshooting: ['В группе участник может посмотреть свой профиль командой /me и стереть его командой /forget.'],
     },
   },
   {

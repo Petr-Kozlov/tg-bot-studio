@@ -7,19 +7,34 @@ export function asksForGame(question: string): boolean {
 
 const drawingSubject = /иконк|картинк|иллюстраци|вектор|логотип|\b(?:icon|image|logo)\b/iu;
 
+const russianAction = /(?:(?:созда|сдела|разработа|сверста)(?:й(?:те)?|ть)|напиши(?:те)?|написать|(?:сгенериру|постро)й(?:те)?|сгенерировать|построить)/.source;
+const russianModifier = /(?:для\s+(?:меня|нас)|мне|нам|пожалуйста,?|(?:нов|прост|красив|современн|адаптивн|статическ|динамическ|небольш|персональн|одностраничн|главн|посадочн)(?:ый|ую|ые)|две|три|четыре|несколько)/.source;
+const russianArtifact = /(?:(?:веб[ -]?)?(?:сайт|страниц[уы])|лендинг|html)/.source;
+const russianSite = new RegExp(
+  String.raw`(?<![\p{L}\d_])${russianAction},?\s+(?:${russianModifier}\s+){0,5}${russianArtifact}(?![\p{L}\d_])` +
+  String.raw`|^\s*(?:${russianModifier}\s+){0,5}${russianArtifact}(?:\s+с\s+(?:логотипом|иконками|картинками))?\s+${russianAction}(?![\p{L}\d_])`,
+  'iu',
+);
+const englishSite = /\b(?:build|create|generate|make|write)\s+(?:(?:a|an|the|my|our|new|simple|basic|beautiful|modern|responsive|static|dynamic|personal|professional|small|single-page|multi-page|portfolio|project|business|e-commerce|ecommerce)\s+){0,5}(?:web[ -]?page|web[ -]?site|site|landing page|home[ -]?page|html|page(?=\s+(?:for|on)\s+(?:(?:a|the|my|our|new|project|portfolio|business)\s+){0,4}(?:web[ -]?site|site)\b))\b(?!['’]s|\s+(?:svg|icon|logo|image|illustration|drawing|vector)\b)/iu;
+
+function asksForWebsite(question: string): boolean {
+  return russianSite.test(question) || englishSite.test(question);
+}
+
 export function asksForDrawing(question: string): boolean {
-  if (/html|страниц|сайт|лендинг|\b(?:page|website|landing)\b/iu.test(question)) return false;
+  if (asksForWebsite(question)) return false;
   if (/скрипт|программ|функци|(?:^|[^\p{L}])код(?!\p{L})|\b(?:python|javascript|typescript|script|code|program)\b/iu.test(question)) return false;
-  if (/(?:как\s+(?:мне\s+)?(?:нарисовать|сделать|создать|написать|сгенерировать)|\bhow to (?:draw|make|create|generate)\b)/iu.test(question)) return false;
+  if (/(?:как\s+(?:мне\s+)?(?:нарисовать|сделать|создать|написать|сгенерировать)|\bhow to (?:draw|make|create|generate|write)\b)/iu.test(question)) return false;
   if (/(?:созда|сдела|напиш|сгенер)\p{L}*\s+(?:мне\s+)?(?:код|скрипт|функци\p{L}*|программу)(?!\p{L})|\b(?:write|create|generate|make)\s+(?:(?:a|some)\s+)?(?:code|script|function|program)\b/iu.test(question)) return false;
   if (/(?:^|[^\p{L}])нарисуй(?:те)?(?!\p{L})/iu.test(question)) return true;
+  if (/\bwrite\s+(?:an?\s+)?svg\b/iu.test(question)) return true;
   const create = /созда|сдела|напиш|нарисова|сгенер|постро|\b(?:build|create|generate|draw|make)\b/iu;
   return create.test(question) && (drawingSubject.test(question) || /рисун(?:ок|к)|\b(?:svg|illustration|drawing|vector)\b/iu.test(question));
 }
 
 export function usesCodeModel(question: string): boolean {
   const coding = /(?:^|[^\p{L}\p{N}_])(?:код(?:а|у|ом|е)?|скрипт\p{L}*|функци\p{L}*|верстк\p{L}*|вёрстк\p{L}*|алгоритм\p{L}*|регулярк\p{L}*|стектрейс|html|css|svg|javascript|typescript|python|sql|jsx?|tsx?|code|debug|refactor|implementation|c#|c\+\+)(?![\p{L}\p{N}_])/iu;
-  if (coding.test(question) || /файл|\bfile\b/iu.test(question)) return true;
+  if (coding.test(question) || /файл|\bfile\b/iu.test(question) || asksForWebsite(question)) return true;
   const create = /созда|сдела|напиш|нарису|сгенер|исправ|реализ|добав|доработ|почин|сверста|постро|build|create|generate|draw|fix|implement|make/iu;
   return create.test(question) && (drawingSubject.test(question) || /игр|игор|крестики|змейк|\bgame\b/iu.test(question));
 }

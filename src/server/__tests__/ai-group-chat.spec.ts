@@ -255,6 +255,7 @@ test('spontaneous selection checks quota before fetching photos and only respond
     const variants = [
       { text: text.slice(0, 14) }, { text: '/report ' + text },
       { text, reply_to_message: { ...base, message_id: 70, text: 'Предыдущая реплика' } },
+      { text, external_reply: { origin: { type: 'hidden_user', date: 1, sender_user_name: 'Другой' } } },
       { document: { file_id: 'document' }, caption: text },
       { text: text + ' @someone', entities: [{ type: 'mention', offset: 16, length: 8 }] },
       { photo, caption: text, caption_entities: [{ type: 'text_mention', offset: 0, length: 7, user: base.from }] },
@@ -266,8 +267,8 @@ test('spontaneous selection checks quota before fetching photos and only respond
     expect(photoLookups).toBe(1);
     expect(downloads).toBe(1);
     expect(selected).toEqual([
-      { message: 9, content: text, image: undefined },
-      { message: 10, content: 'Участник поделился фото без подписи.', image: 'data:image/jpeg;base64,YWJj' },
+      { message: 10, content: text, image: undefined },
+      { message: 11, content: 'Участник поделился фото без подписи.', image: 'data:image/jpeg;base64,YWJj' },
     ]);
   } finally {
     globalThis.fetch = original;

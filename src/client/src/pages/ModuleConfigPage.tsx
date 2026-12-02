@@ -13,6 +13,7 @@ import {
   Typography,
 } from '@mui/material';
 import { useTranslation } from 'react-i18next';
+import { Link } from 'react-router-dom';
 import { apiFetch } from '../services/api';
 import PageHeader from '../components/PageHeader';
 import AiKnowledgeDocsManager from '../components/AiKnowledgeDocsManager';
@@ -341,7 +342,14 @@ export default function ModuleConfigPage({
         </Card>
       )}
 
-      {module.key === 'ai-assistant' && <AiKnowledgeDocsManager botId={botId} />}
+      {module.key === 'ai-assistant' && (
+        <>
+          <Button component={Link} to={`/bots/${botId}/m/ai-member-profiles`} sx={{ mb: 2 }}>
+            Профили участников
+          </Button>
+          <AiKnowledgeDocsManager botId={botId} />
+        </>
+      )}
       {module.key === 'federation' && <FederationManager botId={botId} />}
       {module.key === 'moderation' && <BlockedUsersManager botId={botId} />}
       {module.key === 'file-search' && <BackfillSection botId={botId} />}

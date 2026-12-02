@@ -42,6 +42,9 @@ model Bot {
   chatActivities   ChatActivity[]
   scoreSchedules   ScoreSchedule[]
   groupAiUsage GroupAiUsage[]
+  aiMemberProfiles AiMemberProfile[]
+  aiMemberExtractions AiMemberExtraction[]
+  aiChatMessages AiChatMessage[]
   aiChatHistories  AiChatHistory[]
   aiKnowledgeDocs  AiKnowledgeDoc[]
   aiKnowledgeChunks AiKnowledgeChunk[]
@@ -864,6 +867,56 @@ model GroupAiUsage {
   @@unique([botId,chatId,messageId])
   @@index([botId,createdAt],map:"group_ai_usage_bot_time")
   @@map("group_ai_usage")
+}
+
+model AiMemberProfile {
+  botId String @map("bot_id")
+  chatId String @map("chat_id")
+  userId String @map("user_id")
+  displayName String @map("display_name")
+  username String?
+  addressAs String? @map("address_as")
+  factsJson String @default("[]") @map("facts_json")
+  createdAt String @map("created_at")
+  updatedAt String @map("updated_at")
+  bot Bot @relation(fields:[botId],references:[id],onDelete:Cascade,onUpdate: NoAction)
+
+  @@id([botId,chatId,userId])
+  @@index([botId,userId],map:"ai_member_profiles_member")
+  @@map("ai_member_profiles")
+}
+
+model AiMemberExtraction {
+  botId String @map("bot_id")
+  memberKey String @map("member_key")
+  day Int @default(0)
+  count Int @default(0)
+  lastExtractedAt Float? @map("last_extracted_at")
+  deletedAt Float? @map("deleted_at")
+  updatedAt Float @map("updated_at")
+  bot Bot @relation(fields:[botId],references:[id],onDelete:Cascade,onUpdate: NoAction)
+
+  @@id([botId,memberKey])
+  @@index([updatedAt],map:"ai_member_extractions_updated")
+  @@map("ai_member_extractions")
+}
+
+model AiChatMessage {
+  botId String @map("bot_id")
+  chatId String @map("chat_id")
+  threadId Int @default(0) @map("thread_id")
+  messageId Int @map("message_id")
+  userId String @map("user_id")
+  authorName String @map("author_name")
+  text String
+  createdAt String @map("created_at")
+  bot Bot @relation(fields:[botId],references:[id],onDelete:Cascade,onUpdate: NoAction)
+
+  @@id([botId,chatId,messageId])
+  @@index([botId,chatId,threadId,messageId],map:"ai_chat_messages_thread_message")
+  @@index([botId,userId],map:"ai_chat_messages_member")
+  @@index([createdAt],map:"ai_chat_messages_time")
+  @@map("ai_chat_messages")
 }
 
 model AiChatHistory {

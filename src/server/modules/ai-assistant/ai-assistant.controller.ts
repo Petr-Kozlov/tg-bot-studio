@@ -4,13 +4,16 @@ import {
   Controller,
   Delete,
   Get,
+  NotFoundException,
   Param,
+  Patch,
   Post,
   Put,
   Query,
 } from '@nestjs/common';
 import { AiAssistantService, type AiConfig } from './ai-assistant.service';
 import { BotModel } from '../../bots/bot.model';
+import { MemberMemory, profileAddress, profileFacts } from './member-memory';
 import { StudioException } from '../../common/errors/studio-error';
 import { safeJsonObjectParse } from '../../common/utils/json.util';
 
@@ -54,6 +57,7 @@ export class AiAssistantController {
   constructor(
     private readonly service: AiAssistantService,
     private readonly botModel: BotModel,
+    private readonly members: MemberMemory,
   ) {}
 
   /**
@@ -267,6 +271,46 @@ export class AiAssistantController {
     const time=Date.parse(since);
     if(!Number.isFinite(time))throw new BadRequestException('Invalid start date');
     return this.service.groupUsage(bot,new Date(Math.max(time,Date.now()-90*86400000)).toISOString());
+  }
+
+  @Get('profiles')
+  listProfiles(@Param('botId') botId: string) {
+    return this.members.list(botId);
+  }
+
+  @Patch('profiles/:chatId/:userId')
+  async editProfile(
+    @Param('botId') botId: string,
+    @Param('chatId') chatId: string,
+    @Param('userId') userId: string,
+    @Body() body: { address_as?: unknown; facts?: unknown; facts_lines?: unknown } | null,
+  ) {
+    const address = body?.address_as;
+    const facts = body?.facts !== undefined ? body.facts : body?.facts_lines;
+    if (address === undefined && facts === undefined) throw new BadRequestException('No profile changes');
+    if (address !== undefined && address !== null && typeof address !== 'string')
+      throw new BadRequestException('Invalid address_as');
+    let lines: string[] | undefined;
+    if (typeof facts === 'string') lines = facts.split(/\r?\n/);
+    else if (Array.isArray(facts) && facts.every(fact => typeof fact === 'string')) lines = facts;
+    else if (facts !== undefined) throw new BadRequestException('Invalid facts');
+
+    const updated = await this.members.edit({ botId, chatId, userId }, {
+      addressAs: address === undefined ? undefined : typeof address === 'string' ? profileAddress(address) : null,
+      facts: lines && profileFacts(lines),
+    });
+    if (!updated) throw new NotFoundException('Member profile not found');
+    return { ok: true };
+  }
+
+  @Delete('profiles/:chatId/:userId')
+  async deleteProfile(
+    @Param('botId') botId: string,
+    @Param('chatId') chatId: string,
+    @Param('userId') userId: string,
+  ) {
+    await this.members.forget({ botId, chatId, userId });
+    return { ok: true };
   }
 
   @Get('metrics')

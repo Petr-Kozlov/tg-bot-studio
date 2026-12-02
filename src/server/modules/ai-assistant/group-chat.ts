@@ -1,6 +1,8 @@
 import { GROUP_AI_LIMIT_DEFAULTS } from '../../bot-engine/module-registry';
 import { Logger } from '@nestjs/common';
 import { InputFile, type Bot } from 'grammy';
+import { chatContextLimit, telegramDisplayName, type ChatContext } from './chat-context';
+import { explicitMemory, memberMemoryTime, parseProfileRequest, type MemberMemory } from './member-memory';
 import { applyDocumentEdits, DocumentError, readSourceDocument, type SourceDocument } from './source-document';
 import { GameMemory, gameEdit, specificGameEdit } from './game-memory';
 import { telegramParts } from './telegram-parts';
@@ -9,16 +11,67 @@ import { publishGame } from './ai-games.controller';
 import { profileQuestion, type ProfileIdentity } from './ai-assistant.service';
 import type { AiAssistantService, AiConfig, ChatMessage } from './ai-assistant.service';
 
-/** Keep only recent AI turns. Ordinary chat messages never enter the provider context. */
+/** Register group replies, member memory and the bounded chat transcript. */
 export function registerGroupChat(
   bot: Bot,
   chat: string | undefined,
   config: AiConfig,
-  ai: Pick<AiAssistantService, 'groupAnswer' | 'postComment' | 'isConfigured' | 'spontaneousAvailable'> & Partial<Pick<AiAssistantService, 'usernameCandidate'>>,
+  ai: Pick<AiAssistantService, 'groupAnswer' | 'postComment' | 'isConfigured' | 'spontaneousAvailable'> &
+    Partial<Pick<AiAssistantService, 'usernameCandidate' | 'extractProfile'>>,
   botId: string,
+  stores?: { members: MemberMemory; context: ChatContext },
 ) {
   if (!chat) return;
-  const replies = new Map<number, { time: number; history: ChatMessage[] }>();
+  const scope = { botId, chatId: chat };
+  const limit = chatContextLimit(config.chatContextMessages);
+  const raw = config.rawMode === true;
+  const moderation = stores?.context.watch(bot, scope, raw ? null : limit);
+  const memberKey = (userId: number) => ({ ...scope, userId: String(userId) });
+
+  if (stores) {
+    bot.command(['me', 'forget'], async (ctx, next) => {
+      try {
+        const msg = ctx.message;
+        if (!msg || String(ctx.chat?.id) !== chat || !ctx.from || ctx.from.is_bot || msg.sender_chat) return;
+        const key = memberKey(ctx.from.id);
+        const forget = /^\/forget(?:@|\s|$)/iu.test(msg.text);
+        let text: string;
+        try {
+          if (forget) {
+            await stores.members.forgetFromGroup(key);
+            text = 'Данные удалены.';
+          } else {
+            const profile = await stores.members.read(key);
+            const lines = [
+              profile?.addressAs && 'Обращение: ' + profile.addressAs,
+              ...(profile?.facts.map(fact => '• ' + fact) ?? []),
+            ].filter(Boolean);
+            text = lines.length ? lines.join('\n') : 'В твоём профиле пока ничего нет.';
+          }
+        } catch {
+          Logger.warn('Unable to access AI member profile', 'AiAssistantRuntime');
+          text = 'Сейчас профиль недоступен.';
+        }
+        if (!forget) {
+          try {
+            await ctx.api.sendMessage(ctx.from.id, text);
+            return;
+          } catch {
+            text = 'Открой личку со мной и нажми /start, потом повтори /me здесь — пришлю, что о тебе помню.';
+          }
+        }
+        await ctx.reply(text, {
+          reply_parameters: { message_id: msg.message_id },
+          ...(msg.is_topic_message ? { message_thread_id: msg.message_thread_id } : {}),
+        });
+      } finally {
+        await next();
+      }
+    });
+  }
+
+  const replies = new Map<number, { time: number; history: ChatMessage[]; author: { userId: string; receivedAt: number } | null }>();
+  const historyDeletedAt = (userId: string) => stores?.members.historyDeletedAt(botId, userId) ?? 0;
   const requestLimit = config.groupRequestLimit ?? GROUP_AI_LIMIT_DEFAULTS.groupRequestLimit;
   const windowMs = (config.groupWindowMinutes ?? GROUP_AI_LIMIT_DEFAULTS.groupWindowMinutes) * 60_000;
   const usage = new Map<number, number[]>();
@@ -76,6 +129,7 @@ export function registerGroupChat(
         if (replies.size >= 256) replies.delete(replies.keys().next().value!);
         replies.set(sent.message_id, {
           time: Date.now(),
+          author: null,
           history: [
             { role: 'user', content: post.slice(0, 1600) },
             { role: 'assistant', content: comment },
@@ -88,75 +142,134 @@ export function registerGroupChat(
       }
     });
   }
-  bot.on(['message:text', 'message:photo', 'message:document'], async (ctx, next) => {
+  bot.on('message', async (ctx, next) => {
     let unlock: (() => void) | undefined;
+    let releaseExtraction: ((allowed: boolean) => void) | undefined;
+    const msg = ctx.message;
+    const receivedAt = memberMemoryTime();
+    const threadId = msg.message_thread_id ?? 0;
+    let applyAddress: (() => Promise<void>) | undefined;
     try {
-      const msg = ctx.message;
       const body = msg.text ?? msg.caption ?? '';
+      const entities = msg.entities ?? msg.caption_entities;
       if (
         String(ctx.chat.id) !== chat ||
         msg.sender_chat ||
         !ctx.from ||
         ctx.from.is_bot ||
         body.startsWith('/') ||
-        !ai.isConfigured(config)
-      )
-        return;
-      const entities = msg.entities ?? msg.caption_entities;
-      const mention = entities?.find(
-        (e) =>
-          e.type === 'mention' &&
-          body.slice(e.offset, e.offset + e.length).toLowerCase() ===
-            '@' + ctx.me.username.toLowerCase(),
-      );
-      const now = Date.now(),
-        cutoff = now - 3600000;
-      const parent =
-        msg.reply_to_message?.from?.id === ctx.me.id
-          ? replies.get(msg.reply_to_message.message_id)
-          : undefined;
-      const memory = config.gameModel ? new GameMemory(botId, chat, msg.message_thread_id ?? 0, ctx.from.id) : undefined;
-      const edit = gameEdit.test(body);
-      const possibleFollowup = !msg.reply_to_message && edit && specificGameEdit.test(body);
-      const addressed = !!mention || msg.reply_to_message?.from?.id === ctx.me.id;
-      if (addressed || possibleFollowup) unlock = await memory?.lock();
-      const saved = addressed || possibleFollowup ? await memory?.read() : undefined;
-      const followup = possibleFollowup && !!saved?.game;
-      const history = parent && parent.time > cutoff ? parent.history : (addressed || followup ? saved?.history ?? [] : []);
-      const source = msg.reply_to_message;
-      const document = msg.document ?? source?.document;
-      const replyToBotFile = source?.from?.id === ctx.me.id && !!source.document;
-      const spontaneous = !mention && !(memory && addressed) && !followup && !history.length && !replyToBotFile;
-      if (
-        spontaneous && (
-          !config.spontaneousReplies || msg.reply_to_message || msg.document ||
-          entities?.some(e => ['mention', 'text_mention', 'bot_command'].includes(e.type)) ||
-          (msg.photo?.length ? config.spontaneousPhotos !== true || msg.has_media_spoiler === true : !msg.text || msg.text.trim().length < 15)
-        )
+        entities?.some(e => e.type === 'bot_command' && e.offset === 0)
       ) return;
+
+      const key = memberKey(ctx.from.id);
+      const identity = { displayName: telegramDisplayName(ctx.from), username: ctx.from.username ?? null };
+      const mention = entities?.find(
+        (e) => e.type === 'text_mention'
+          ? e.user.id === ctx.me.id
+          : e.type === 'mention' &&
+            body.slice(e.offset, e.offset + e.length).toLowerCase() ===
+              '@' + ctx.me.username.toLowerCase(),
+      );
+      const addressed = !!mention || msg.reply_to_message?.from?.id === ctx.me.id;
       const text = (
         mention
           ? body.slice(0, mention.offset) + body.slice(mention.offset + mention.length)
           : body
       ).trim();
-      const photos = msg.photo ?? source?.photo;
-      if (!text && !photos?.length) return;
       const options = {
         reply_parameters: { message_id: msg.message_id },
         ...(msg.is_topic_message ? { message_thread_id: msg.message_thread_id } : {}),
       };
-      if (!spontaneous) {
+      const sendText = (content: string, entities?: NonNullable<typeof msg.entities>) =>
+        ctx.reply(content, { ...options, entities });
+
+      const request = addressed && stores && !msg.forward_origin ? parseProfileRequest(text) : null;
+      if (stores && request) {
+        if ('forget' in request) {
+          let confirmation = 'Данные удалены.';
+          try {
+            await stores.members.forgetFromGroup(key);
+          } catch {
+            Logger.warn('Unable to erase AI member data', 'AiAssistantRuntime');
+            confirmation = 'Сейчас данные недоступны.';
+          }
+          await ctx.reply(confirmation, options);
+          return;
+        }
+        if (!raw && config.memberMemory === true) {
+          applyAddress = async () => {
+            let confirmation = 'Так не запомню';
+            if (!request.addressAs) moderation?.skipRecording(msg);
+            else {
+              try {
+                if (!(await stores.members.setAddress(key, identity, request.addressAs, receivedAt))) return;
+                confirmation = 'Буду обращаться к тебе так: ' + request.addressAs + '.';
+              } catch {
+                Logger.warn('Unable to update AI member profile', 'AiAssistantRuntime');
+                confirmation = 'Сейчас профиль недоступен.';
+              }
+            }
+            await ctx.reply(confirmation, options);
+          };
+          return;
+        }
+      }
+
+      if (!ai.isConfigured(config)) return;
+      const extractProfile = stores && config.memberMemory === true && !raw &&
+        config.provider !== 'gemini' && !msg.forward_origin && text ? ai.extractProfile?.bind(ai) : undefined;
+      const now = Date.now(),
+        cutoff = now - 3600000;
+      const botReply = msg.reply_to_message?.from?.id === ctx.me.id ? msg.reply_to_message : undefined;
+      const parent = botReply && replies.get(botReply.message_id);
+      const foreignReply = !!parent?.author && parent.author.userId !== key.userId;
+      const memory = config.gameModel
+        ? new GameMemory(botId, chat, threadId, ctx.from.id, async () => historyDeletedAt(key.userId))
+        : undefined;
+      const edit = gameEdit.test(body);
+      const possibleFollowup = !msg.reply_to_message && !msg.external_reply && edit && specificGameEdit.test(body);
+      if (addressed || possibleFollowup) unlock = await memory?.lock();
+      const prior = addressed || possibleFollowup ? await memory?.read() : undefined;
+      const saved = foreignReply ? undefined : prior;
+      const deletedAt = botReply ? await historyDeletedAt(key.userId) : 0;
+      const erasedReply = !!botReply && !!deletedAt && (
+        botReply.date * 1000 < deletedAt || !!parent?.author && parent.author.receivedAt <= deletedAt
+      );
+      const ignoreReply = foreignReply || erasedReply;
+      const followup = possibleFollowup && !!saved?.game;
+      const history = parent && !ignoreReply && parent.time > cutoff ? parent.history : (addressed || followup ? saved?.history ?? [] : []);
+      const source = ignoreReply ? undefined : msg.reply_to_message;
+      const quote = ignoreReply ? undefined : msg.quote;
+      const document = msg.document ?? source?.document;
+      const replyToBotFile = source?.from?.id === ctx.me.id && !!source.document;
+      const memoryRequest = addressed && !!stores && explicitMemory.test(text);
+      const spontaneous = !mention && !(memory && addressed) && !followup && !history.length && !ignoreReply && !replyToBotFile && !memoryRequest;
+      const photos = msg.photo ?? source?.photo;
+      const canReply = (msg.text || msg.photo || msg.document) && (text || photos?.length);
+      if ((!spontaneous && canReply) || (addressed && extractProfile)) {
         const usageCutoff = now - windowMs;
         for (const [id, times] of usage) if (times[times.length - 1] <= usageCutoff) usage.delete(id);
         const times = (usage.get(ctx.from.id) ?? []).filter((t) => t > usageCutoff);
         if (times.length >= requestLimit) return;
         usage.set(ctx.from.id, [...times, now]);
       }
+      if (stores && extractProfile) {
+        releaseExtraction = stores.members.schedule(key, identity, text, addressed, receivedAt,
+          (prompt, input) => extractProfile(config, prompt, input))?.release;
+      }
+      if (!canReply) return;
+      if (
+        spontaneous && (
+          !config.spontaneousReplies || msg.reply_to_message || msg.external_reply || msg.document ||
+          entities?.some(e => ['mention', 'text_mention', 'bot_command'].includes(e.type)) ||
+          (msg.photo?.length ? config.spontaneousPhotos !== true || msg.has_media_spoiler === true : !msg.text || msg.text.trim().length < 15)
+        )
+      ) return;
       const original = !history.length && (source?.text || source?.caption);
       const content = [
         original && 'Исходное сообщение: ' + original.slice(0, 2000),
-        msg.quote?.text && 'Выделенная цитата: ' + msg.quote.text.slice(0, 1000),
-        (original || msg.quote ? 'Вопрос участника: ' : '') +
+        quote?.text && 'Выделенная цитата: ' + quote.text.slice(0, 1000),
+        (original || quote ? 'Вопрос участника: ' : '') +
           (text.slice(0, 4096) || (spontaneous ? 'Участник поделился фото без подписи.' : 'Что на картинке?')),
       ].filter(Boolean).join('\n');
       const turns: ChatMessage[] = [...history, { role: 'user', content }];
@@ -174,7 +287,7 @@ export function registerGroupChat(
         }
         if (!document && photos?.length) {
           if (!config.visionModel?.trim() && config.provider !== 'groq' || config.provider === 'gemini') {
-            if (!spontaneous) await ctx.reply('Для этого чата ещё не настроен разбор фотографий.', options);
+            if (!spontaneous) await sendText('Для этого чата ещё не настроен разбор фотографий.');
             return;
           }
           const photo = [...photos].reverse().find(p => p.width <= 1600 && (p.file_size ?? 0) <= 4_000_000) ?? photos[0];
@@ -194,7 +307,7 @@ export function registerGroupChat(
         let unresolved = false;
         if (!spontaneous && profileQuestion.test(text) && !attachment && !image) {
           const target = (msg.entities ?? msg.caption_entities ?? []).find(e =>
-            e.type === 'text_mention' || (e.type === 'mention' && e.offset !== mention?.offset));
+            (e.type === 'text_mention' || e.type === 'mention') && e.offset !== mention?.offset);
           const self = /(?:у меня|мне|мой|моя|моё|мои|когда я|меня зовут|меня по)/iu.test(text);
           if (target?.type === 'text_mention') subject = target.user;
           else if (target?.type === 'mention') {
@@ -213,22 +326,32 @@ export function registerGroupChat(
             if (date) birthdate = [date.day, date.month, date.year].filter(Boolean).join('.');
           }
         }
+        const [memberProfile, chatContext] = stores && !raw
+          ? await Promise.all([
+              config.memberMemory === true ? stores.members.read(key).catch(() => {
+                Logger.warn('Unable to read AI member profile', 'AiAssistantRuntime');
+                return null;
+              }) : undefined,
+              limit ? stores.context.recent({ ...scope, threadId }, msg.message_id, limit) : undefined,
+            ])
+          : [];
         answer = (
           await ai.groupAnswer(config, turns, {
             bot: botId,
             chat,
             user: ctx.from.id, sender: identity(ctx.from), subject: identity(subject), birthdate, unresolved,
             message: msg.message_id,
+            memberProfile, chatContext,
             memberStatus: member?.status,
             memberTag: msg.sender_tag || (member && 'custom_title' in member ? member.custom_title : undefined),
             ...(spontaneous ? { spontaneous: true, perHour: config.spontaneousPerHour } : {}),
           }, image, attachment)
         ).trim();
       } catch (error) {
-        if (!spontaneous) await ctx.reply(error instanceof DocumentError ? error.message : 'Сейчас не получается ответить. Попробуй чуть позже.', options);
+        if (!spontaneous) await sendText(error instanceof DocumentError ? error.message : 'Сейчас не получается ответить. Попробуй чуть позже.');
         return;
       }
-      if (!answer) return;
+      if (!answer || await historyDeletedAt(key.userId) >= receivedAt) return;
       let file;
       try {
         if (attachment && /^(?:GAME|FILE):/.test(answer)) {
@@ -241,7 +364,7 @@ export function registerGroupChat(
         }
       } catch {
         Logger.warn({ event: 'game-file-validation', bot: botId, message: msg.message_id, editing: !!attachment, bytes: Buffer.byteLength(answer) }, 'AiAssistantRuntime');
-        await ctx.reply(attachment ? 'Не удалось однозначно применить правку. Исходник сохранён. Попробуй попросить одно изменение за раз.' : 'Файл получился неполным. Попробуй запросить более короткую версию.', options);
+        await sendText(attachment ? 'Не удалось однозначно применить правку. Исходник сохранён. Попробуй попросить одно изменение за раз.' : 'Файл получился неполным. Попробуй запросить более короткую версию.');
         return;
       }
       let playUrl: string | undefined;
@@ -261,7 +384,7 @@ export function registerGroupChat(
         responseIds.push(response.message_id);
       } else {
         for (const part of telegramParts(answer)) {
-          const response = await ctx.reply(part.text, { ...options, entities: part.entities });
+          const response = await sendText(part.text, part.entities);
           responseIds.push(response.message_id);
         }
       }
@@ -271,18 +394,24 @@ export function registerGroupChat(
         { role: 'assistant', content: file ? 'Выдан файл ' + file.name : answer.slice(0, 1600) },
       ];
       if (memory && !spontaneous) {
-        const previous = saved;
-        if (!previous || previous.message < msg.message_id) {
-          const requirements = file?.game ? [...(attachment?.game ? saved?.requirements ?? [] : []), text.slice(0, 500)].slice(-8) : previous?.requirements ?? [];
-          await memory.save({ history: chain.slice(-2 * depth), requirements, game: file?.game ? file : previous?.game, message: msg.message_id });
+        if (!prior || prior.message < msg.message_id) {
+          const requirements = file?.game ? [...(attachment?.game ? saved?.requirements ?? [] : []), text.slice(0, 500)].slice(-8) : prior?.requirements ?? [];
+          await memory.save({ history: chain.slice(-2 * depth), requirements, game: file?.game ? file : prior?.game, message: msg.message_id, receivedAt });
         }
       }
       for (const [id, value] of replies) if (value.time <= cutoff) replies.delete(id);
       if (replies.size >= 256) replies.delete(replies.keys().next().value!);
-      for (const id of responseIds) replies.set(id, { time: now, history: chain.slice(-2 * depth) });
+      for (const id of responseIds) replies.set(id, { time: now, history: chain.slice(-2 * depth), author: { userId: key.userId, receivedAt } });
     } finally {
       unlock?.();
-      await next();
+      let allowed = false;
+      try {
+        await next();
+        allowed = !moderation?.wasDeleted(msg.message_id);
+        if (allowed) await applyAddress?.();
+      } finally {
+        releaseExtraction?.(allowed);
+      }
     }
   });
 }
