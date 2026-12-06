@@ -9,6 +9,7 @@ import { SupportModel } from '../support/support.model';
 import { SystemSettingsService } from '../../database/system-settings.service';
 import { registerGroupChat } from './group-chat';
 import { ChatContext } from './chat-context';
+import { ContextSummary } from './context-summary';
 import { MemberMemory } from './member-memory';
 import { escapeHtml } from '../../common/utils/telegram-text.util';
 
@@ -33,6 +34,7 @@ export class AiAssistantRuntime extends BotModuleHandler {
     private readonly settings: SystemSettingsService,
     private readonly members: MemberMemory,
     private readonly context: ChatContext,
+    private readonly summaries: ContextSummary,
     registry: ModuleHandlerRegistry,
   ) {
     super();
@@ -50,6 +52,7 @@ export class AiAssistantRuntime extends BotModuleHandler {
       registerGroupChat(bot, this.settings.getBotSetting(ctx.botId, 'allowed_group_id'), config, this.service, ctx.botId, {
         members: this.members,
         context: this.context,
+        summaries: this.summaries,
       });
       return;
     }

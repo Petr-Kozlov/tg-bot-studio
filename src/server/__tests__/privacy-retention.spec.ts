@@ -19,9 +19,12 @@ async function withMemory(run: (db: PrismaClient) => Promise<void>) {
     await db.$executeRawUnsafe("INSERT INTO bots(id) VALUES ('one'), ('two')");
     const migration = readFileSync('prisma/migrations/20261202000000_ai_member_memory/migration.sql', 'utf8');
     for (const sql of migration.split(';').filter(part => part.trim())) await db.$executeRawUnsafe(sql);
+    const summaryMigration = readFileSync('prisma/migrations/20261206000000_ai_context_summaries/migration.sql', 'utf8');
+    for (const sql of summaryMigration.split(';').filter(part => part.trim())) await db.$executeRawUnsafe(sql);
     await run(db);
   } finally {
     try {
+      await db.$executeRawUnsafe('DROP TABLE IF EXISTS ai_context_summaries');
       await db.$executeRawUnsafe('DROP TABLE IF EXISTS ai_chat_messages');
       await db.$executeRawUnsafe('DROP TABLE IF EXISTS ai_member_profiles');
       await db.$executeRawUnsafe('DROP TABLE IF EXISTS ai_member_extractions');
@@ -39,6 +42,7 @@ function privacyRuntime(db: PrismaClient) {
     $transaction: db.$transaction.bind(db),
     aiMemberProfile: db.aiMemberProfile,
     aiChatMessage: db.aiChatMessage,
+    aiContextSummary: db.aiContextSummary,
     botUser: { ...empty, findUnique: async () => null },
     chatWarn: empty,
     aiChatHistory: empty,
@@ -130,6 +134,7 @@ test('retention prunes AI group context with the configured history cutoff and h
     const empty = { deleteMany: async () => ({ count: 0 }) };
     const prisma = {
       aiChatMessage: db.aiChatMessage,
+      aiContextSummary: db.aiContextSummary,
       aiMemberExtraction: db.aiMemberExtraction,
       aiChatHistory: {
         deleteMany: async ({ where }: { where: { createdAt: { lt: string } } }) => {

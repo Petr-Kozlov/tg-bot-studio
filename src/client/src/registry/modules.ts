@@ -904,6 +904,8 @@ export const MODULES: ModuleEntry[] = [
       { key: 'memberMemory', type: 'switch', label: 'Помнить участников (профиль из их сообщений)', help: 'Автосбор работает только с OpenAI-совместимыми провайдерами. Gemini не поддерживается.' },
       { key: 'profileModel', type: 'text', label: 'Модель для памяти об участниках', help: 'По умолчанию openai/gpt-oss-20b для Groq, основная модель для других провайдеров.' },
       { key: 'chatContextMessages', type: 'number', label: 'Сообщений чата в контексте', help: '0 — выключено. Включайте явно: бот будет хранить последние N сообщений группы.' },
+      { key: 'chatSummary', type: 'switch', label: 'Сжимать старые сообщения чата в сводку' },
+      { key: 'conversationSummary', type: 'switch', label: 'Сжимать старую переписку с участником в сводку' },
       { key: 'groupRequestLimit', type: 'number', label: 'Обращений к AI на участника', help: 'Общий лимит для переписки, файлов и игр в группе.' },
       { key: 'groupWindowMinutes', type: 'number', label: 'Период лимита (минуты)', help: 'Скользящее окно: каждое обращение освобождает место через указанное число минут.' },
       {

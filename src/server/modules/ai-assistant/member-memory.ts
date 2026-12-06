@@ -26,8 +26,28 @@ export function extractionMemberKey(botId: string, userId: string): string {
   return createHash('sha256').update(JSON.stringify([botId, userId])).digest('hex');
 }
 
+const chatSummaryEpochs = new Map<string, number>();
+const conversationSummaryEpochs = new Map<string, number>();
+
+export function chatSummaryEraseEpoch(botId: string): number {
+  return chatSummaryEpochs.get(botId) ?? 0;
+}
+
+export function markChatSummariesErased(botId: string): void {
+  chatSummaryEpochs.set(botId, (chatSummaryEpochs.get(botId) ?? 0) + 1);
+}
+
+export function conversationSummaryEraseEpoch(botId: string, userId: string): number {
+  return conversationSummaryEpochs.get(extractionMemberKey(botId, userId)) ?? 0;
+}
+
+export function markConversationSummariesErased(botId: string, userId: string): void {
+  const key = extractionMemberKey(botId, userId);
+  conversationSummaryEpochs.set(key, (conversationSummaryEpochs.get(key) ?? 0) + 1);
+}
+
 // Scope Studio deletions to a profile while keeping the member-wide budget and history marker separate.
-function profileMarkerKey({ chatId, userId }: MemberKey): string {
+export function profileMarkerKey({ chatId, userId }: MemberKey): string {
   return 'profile:' + createHash('sha256').update(JSON.stringify([chatId, userId])).digest('hex');
 }
 
@@ -233,10 +253,16 @@ export class MemberMemory {
   }
 
   async forget(key: MemberKey): Promise<void> {
-    await this.prisma.$transaction([
-      writeDeletionMarker(this.prisma, key.botId, profileMarkerKey(key), memberMemoryTime()),
-      this.prisma.aiMemberProfile.deleteMany({ where: key }),
-    ]);
+    markConversationSummariesErased(key.botId, key.userId);
+    try {
+      await this.prisma.$transaction([
+        writeDeletionMarker(this.prisma, key.botId, profileMarkerKey(key), memberMemoryTime()),
+        this.prisma.aiMemberProfile.deleteMany({ where: key }),
+        this.prisma.aiContextSummary.deleteMany({ where: key }),
+      ]);
+    } finally {
+      markConversationSummariesErased(key.botId, key.userId);
+    }
   }
 
   async historyDeletedAt(botId: string, userId: string): Promise<number> {
@@ -251,22 +277,30 @@ export class MemberMemory {
     const { botId, userId } = key;
     const id = extractionMemberKey(botId, userId);
     let stamp = 0;
-    const erased = await GameMemory.erase(botId, userId, () => {
+    const erased = await GameMemory.erase(botId, userId, async () => {
       stamp = memberMemoryTime();
-      return this.prisma.$transaction(async tx => {
-        if (receivedAt !== undefined) {
-          const current = await tx.$executeRaw`
-            UPDATE ai_member_extractions SET updated_at = updated_at
-            WHERE bot_id = ${botId} AND member_key = ${id}
-              AND ${profileIsCurrent(key, receivedAt, id)}
-          `;
-          if (!current) return false;
-        }
-        await writeDeletionMarker(tx, botId, id, stamp);
-        await tx.aiMemberProfile.deleteMany({ where: key });
-        await tx.aiChatMessage.deleteMany({ where: { botId, userId } });
-        return true;
-      });
+      markChatSummariesErased(botId);
+      markConversationSummariesErased(botId, userId);
+      try {
+        return await this.prisma.$transaction(async tx => {
+          if (receivedAt !== undefined) {
+            const current = await tx.$executeRaw`
+              UPDATE ai_member_extractions SET updated_at = updated_at
+              WHERE bot_id = ${botId} AND member_key = ${id}
+                AND ${profileIsCurrent(key, receivedAt, id)}
+            `;
+            if (!current) return false;
+          }
+          await writeDeletionMarker(tx, botId, id, stamp);
+          await tx.aiMemberProfile.deleteMany({ where: key });
+          await tx.aiChatMessage.deleteMany({ where: { botId, userId } });
+          await tx.aiContextSummary.deleteMany({ where: { botId, userId: { in: [userId, ''] } } });
+          return true;
+        });
+      } finally {
+        markChatSummariesErased(botId);
+        markConversationSummariesErased(botId, userId);
+      }
     });
     const queue = this.jobs.get(id);
     if (erased && queue?.pending && queue.latest <= stamp) {

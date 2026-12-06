@@ -2,6 +2,7 @@ import { GROUP_AI_LIMIT_DEFAULTS } from '../../bot-engine/module-registry';
 import { Logger } from '@nestjs/common';
 import { InputFile, type Bot } from 'grammy';
 import { chatContextLimit, chatThreadId, telegramDisplayName, type ChatContext } from './chat-context';
+import { CHAT_SUMMARY_HARD_EXTRA, type ContextSummary } from './context-summary';
 import { explicitMemory, memberMemoryTime, parseProfileRequest, type MemberMemory } from './member-memory';
 import { applyDocumentEdits, DocumentError, readSourceDocument, type SourceDocument } from './source-document';
 import { GameMemory, gameEdit, specificGameEdit } from './game-memory';
@@ -17,15 +18,26 @@ export function registerGroupChat(
   chat: string | undefined,
   config: AiConfig,
   ai: Pick<AiAssistantService, 'groupAnswer' | 'postComment' | 'isConfigured' | 'spontaneousAvailable'> &
-    Partial<Pick<AiAssistantService, 'usernameCandidate' | 'extractProfile'>>,
+    Partial<Pick<AiAssistantService, 'usernameCandidate' | 'extractProfile' | 'summarizeContext'>>,
   botId: string,
-  stores?: { members: MemberMemory; context: ChatContext },
+  stores?: { members: MemberMemory; context: ChatContext; summaries?: ContextSummary },
 ) {
   if (!chat) return;
   const scope = { botId, chatId: chat };
   const limit = chatContextLimit(config.chatContextMessages);
   const raw = config.rawMode === true;
-  const moderation = stores?.context.watch(bot, scope, raw ? null : limit);
+  const summarize = stores?.summaries && !raw && config.provider !== 'gemini' && ai.isConfigured(config)
+    ? ai.summarizeContext?.bind(ai)
+    : undefined;
+  const chatSummaryHook = !raw && limit && config.chatSummary === true && summarize && stores?.summaries
+    ? {
+        maxRows: limit + CHAT_SUMMARY_HARD_EXTRA,
+        afterRecord: (thread: { botId: string; chatId: string; threadId: number }) => {
+          void stores.summaries!.scheduleChatCompression(thread, limit, (prompt, input) => summarize(config, prompt, input));
+        },
+      }
+    : undefined;
+  const moderation = stores?.context.watch(bot, scope, raw ? null : limit, chatSummaryHook);
   const memberKey = (userId: number) => ({ ...scope, userId: String(userId) });
 
   if (stores) {
@@ -326,13 +338,19 @@ export function registerGroupChat(
             if (date) birthdate = [date.day, date.month, date.year].filter(Boolean).join('.');
           }
         }
-        const [memberProfile, chatContext] = stores && !raw
+        const [memberProfile, chatContext, chatSummary, conversationSummary] = stores && !raw
           ? await Promise.all([
               config.memberMemory === true ? stores.members.read(key).catch(() => {
                 Logger.warn('Unable to read AI member profile', 'AiAssistantRuntime');
                 return null;
               }) : undefined,
               limit ? stores.context.recent({ ...scope, threadId: chatThreadId(msg) }, msg.message_id, limit) : undefined,
+              config.chatSummary === true && stores.summaries
+                ? stores.summaries.readChatSummary({ ...scope, threadId: chatThreadId(msg) })
+                : undefined,
+              config.conversationSummary === true && !spontaneous && stores.summaries
+                ? stores.summaries.readConversationSummary({ ...scope, threadId, userId: key.userId })
+                : undefined,
             ])
           : [];
         answer = (
@@ -341,7 +359,7 @@ export function registerGroupChat(
             chat,
             user: ctx.from.id, sender: identity(ctx.from), subject: identity(subject), birthdate, unresolved,
             message: msg.message_id,
-            memberProfile, chatContext,
+            memberProfile, chatContext, chatSummary, conversationSummary,
             memberStatus: member?.status,
             memberTag: msg.sender_tag || (member && 'custom_title' in member ? member.custom_title : undefined),
             ...(spontaneous ? { spontaneous: true, perHour: config.spontaneousPerHour } : {}),
@@ -393,11 +411,24 @@ export function registerGroupChat(
         ...turns,
         { role: 'assistant', content: file ? 'Выдан файл ' + file.name : answer.slice(0, 1600) },
       ];
+      const trimmed = chain.length > 2 * depth ? chain.slice(0, chain.length - 2 * depth) : [];
+      let canSummarizeConversation = false;
       if (memory && !spontaneous) {
         if (!prior || prior.message < msg.message_id) {
           const requirements = file?.game ? [...(attachment?.game ? saved?.requirements ?? [] : []), text.slice(0, 500)].slice(-8) : prior?.requirements ?? [];
           await memory.save({ history: chain.slice(-2 * depth), requirements, game: file?.game ? file : prior?.game, message: msg.message_id, receivedAt });
+          canSummarizeConversation = true;
         }
+      } else if (!spontaneous) {
+        canSummarizeConversation = true;
+      }
+      if (canSummarizeConversation && !raw && config.conversationSummary === true && summarize && stores?.summaries) {
+        void stores.summaries.scheduleConversationCompression(
+          { ...scope, threadId, userId: key.userId },
+          trimmed,
+          (prompt, input) => summarize(config, prompt, input),
+          receivedAt,
+        );
       }
       for (const [id, value] of replies) if (value.time <= cutoff) replies.delete(id);
       if (replies.size >= 256) replies.delete(replies.keys().next().value!);

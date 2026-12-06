@@ -52,7 +52,12 @@ export class ChatContext {
   constructor(private readonly prisma: PrismaService) {}
 
   /** Persist human messages only after downstream moderation has run. */
-  watch(bot: Bot, scope: ChatScope, limit: number | null) {
+  watch(
+    bot: Bot,
+    scope: ChatScope,
+    limit: number | null,
+    onRecorded?: { maxRows: number; afterRecord: (thread: ThreadScope) => void },
+  ) {
     const active = new Map<number, { deleted: boolean; count: number }>();
     const skipped = new WeakSet<Message>();
     bot.api.config.use(async (previous, method, payload, signal) => {
@@ -89,7 +94,10 @@ export class ChatContext {
         const thread = { ...scope, threadId: chatThreadId(message) };
         const text = chatMessageText(message);
         if (ctx.editedMessage) await this.edit(thread, message.message_id, text);
-        else await this.record(thread, limit, message, from.id, telegramDisplayName(from), text, receivedAt);
+        else {
+          const recorded = await this.record(thread, onRecorded?.maxRows ?? limit, message, from.id, telegramDisplayName(from), text, receivedAt);
+          if (recorded && !entry.deleted) onRecorded?.afterRecord(thread);
+        }
         if (entry.deleted) await this.remove(scope, [message.message_id]);
       } finally {
         if (--entry.count === 0) active.delete(message.message_id);
@@ -125,14 +133,14 @@ export class ChatContext {
     authorName: string,
     text: string,
     receivedAt = memberMemoryTime(),
-  ): Promise<void> {
-    if (!limit || !text) return;
+  ): Promise<boolean> {
+    if (!limit || !text) return false;
     const { botId, chatId, threadId } = scope;
     const messageId = message.message_id;
     const member = String(userId);
     const createdAt = new Date(Number.isFinite(message.date) ? message.date * 1000 : Date.now()).toISOString();
     try {
-      await this.prisma.$transaction([
+      const [inserted] = await this.prisma.$transaction([
         this.prisma.$executeRaw`
           INSERT INTO ai_chat_messages (bot_id, chat_id, thread_id, message_id, user_id, author_name, text, created_at)
           SELECT ${botId}, ${chatId}, ${threadId}, ${messageId}, ${member}, ${authorName}, ${text.slice(0, 500)}, ${createdAt}
@@ -152,8 +160,10 @@ export class ChatContext {
             )
         `,
       ]);
+      return inserted > 0;
     } catch {
       this.logger.warn('Unable to record AI chat context');
+      return false;
     }
   }
 

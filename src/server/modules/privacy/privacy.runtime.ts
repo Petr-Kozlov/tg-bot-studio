@@ -5,7 +5,11 @@ import { BotModuleHandler, type ModuleRuntimeContext } from '../../bot-engine/bo
 import { ModuleHandlerRegistry } from '../../bot-engine/module-handler-registry';
 import { BotI18nService } from '../../bot-engine/bot-i18n.service';
 import { GameMemory } from '../ai-assistant/game-memory';
-import { markMemberHistoryDeleted } from '../ai-assistant/member-memory';
+import {
+  markChatSummariesErased,
+  markConversationSummariesErased,
+  markMemberHistoryDeleted,
+} from '../ai-assistant/member-memory';
 
 /**
  * Runtime for the Privacy module (reference /privacy parity): a PM command that
@@ -89,7 +93,7 @@ export class PrivacyRuntime extends BotModuleHandler {
    */
   private async collectSummary(botId: string, telegramId: number): Promise<string | null> {
     const memoryScope = { botId, userId: String(telegramId) };
-    const [profile, warns, aiHistory, support, activity, memberState, aiProfiles, aiMessages, gameConversations] = await Promise.all([
+    const [profile, warns, aiHistory, support, activity, memberState, aiProfiles, aiMessages, aiSummaries, gameConversations] = await Promise.all([
       this.prisma.botUser.findUnique({
         where: { botId_telegramId: { botId, telegramId: BigInt(telegramId) } },
       }),
@@ -102,6 +106,7 @@ export class PrivacyRuntime extends BotModuleHandler {
       this.prisma.chatMemberState.count({ where: { botId, telegramId: BigInt(telegramId) } }),
       this.prisma.aiMemberProfile.count({ where: memoryScope }),
       this.prisma.aiChatMessage.count({ where: memoryScope }),
+      this.prisma.aiContextSummary.count({ where: memoryScope }),
       GameMemory.count(botId, memoryScope.userId),
     ]);
 
@@ -114,6 +119,7 @@ export class PrivacyRuntime extends BotModuleHandler {
       memberState === 0 &&
       aiProfiles === 0 &&
       aiMessages === 0 &&
+      aiSummaries === 0 &&
       gameConversations === 0
     ) {
       return null;
@@ -127,6 +133,7 @@ export class PrivacyRuntime extends BotModuleHandler {
       aiHistory > 0 ? `• <b>AI chat history</b>: ${aiHistory} message(s)` : null,
       aiProfiles > 0 ? `• <b>AI member profiles</b>: ${aiProfiles}` : null,
       aiMessages > 0 ? `• <b>AI group chat context</b>: ${aiMessages} message(s)` : null,
+      aiSummaries > 0 ? `• <b>AI conversation summaries</b>: ${aiSummaries}` : null,
       gameConversations > 0 ? `• <b>AI game conversations</b>: ${gameConversations}` : null,
       support > 0 ? `• <b>Support messages</b>: ${support}` : null,
       activity > 0 ? `• <b>Activity records</b>: ${activity}` : null,
@@ -143,19 +150,27 @@ export class PrivacyRuntime extends BotModuleHandler {
     const scope = { botId, telegramId: BigInt(telegramId) };
     const memoryScope = { botId, userId: String(telegramId) };
     await GameMemory.erase(botId, memoryScope.userId, async () => {
-      await this.prisma.$transaction([
-        markMemberHistoryDeleted(this.prisma, botId, memoryScope.userId),
-        this.prisma.aiMemberProfile.deleteMany({ where: memoryScope }),
-        this.prisma.aiChatMessage.deleteMany({ where: memoryScope }),
-        this.prisma.botUser.deleteMany({ where: scope }),
-        this.prisma.chatWarn.deleteMany({ where: scope }),
-        this.prisma.aiChatHistory.deleteMany({ where: scope }),
-        this.prisma.supportMessage.deleteMany({ where: scope }),
-        this.prisma.chatActivity.deleteMany({ where: scope }),
-        this.prisma.chatMemberState.deleteMany({ where: scope }),
-        this.prisma.chatApproval.deleteMany({ where: scope }),
-        this.prisma.dripSubscriber.deleteMany({ where: scope }),
-      ]);
+      markChatSummariesErased(botId);
+      markConversationSummariesErased(botId, memoryScope.userId);
+      try {
+        await this.prisma.$transaction([
+          markMemberHistoryDeleted(this.prisma, botId, memoryScope.userId),
+          this.prisma.aiMemberProfile.deleteMany({ where: memoryScope }),
+          this.prisma.aiChatMessage.deleteMany({ where: memoryScope }),
+          this.prisma.aiContextSummary.deleteMany({ where: { botId, userId: { in: [memoryScope.userId, ''] } } }),
+          this.prisma.botUser.deleteMany({ where: scope }),
+          this.prisma.chatWarn.deleteMany({ where: scope }),
+          this.prisma.aiChatHistory.deleteMany({ where: scope }),
+          this.prisma.supportMessage.deleteMany({ where: scope }),
+          this.prisma.chatActivity.deleteMany({ where: scope }),
+          this.prisma.chatMemberState.deleteMany({ where: scope }),
+          this.prisma.chatApproval.deleteMany({ where: scope }),
+          this.prisma.dripSubscriber.deleteMany({ where: scope }),
+        ]);
+      } finally {
+        markChatSummariesErased(botId);
+        markConversationSummariesErased(botId, memoryScope.userId);
+      }
       return true;
     });
   }

@@ -87,6 +87,11 @@ export class RetentionService implements OnModuleInit, OnApplicationShutdown {
             aiDays,
             () => this.prisma.aiChatMessage.deleteMany({ where: { createdAt: { lt: aiCutoff } } }).then(r => r.count),
           ],
+          [
+            'ai_context_summaries',
+            aiDays,
+            () => this.prisma.aiContextSummary.deleteMany({ where: { updatedAt: { lt: aiCutoff } } }).then(r => r.count),
+          ],
         );
       }
 
