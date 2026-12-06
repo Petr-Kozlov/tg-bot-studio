@@ -1,7 +1,7 @@
 import { GROUP_AI_LIMIT_DEFAULTS } from '../../bot-engine/module-registry';
 import { Logger } from '@nestjs/common';
 import { InputFile, type Bot } from 'grammy';
-import { chatContextLimit, telegramDisplayName, type ChatContext } from './chat-context';
+import { chatContextLimit, chatThreadId, telegramDisplayName, type ChatContext } from './chat-context';
 import { explicitMemory, memberMemoryTime, parseProfileRequest, type MemberMemory } from './member-memory';
 import { applyDocumentEdits, DocumentError, readSourceDocument, type SourceDocument } from './source-document';
 import { GameMemory, gameEdit, specificGameEdit } from './game-memory';
@@ -332,7 +332,7 @@ export function registerGroupChat(
                 Logger.warn('Unable to read AI member profile', 'AiAssistantRuntime');
                 return null;
               }) : undefined,
-              limit ? stores.context.recent({ ...scope, threadId }, msg.message_id, limit) : undefined,
+              limit ? stores.context.recent({ ...scope, threadId: chatThreadId(msg) }, msg.message_id, limit) : undefined,
             ])
           : [];
         answer = (

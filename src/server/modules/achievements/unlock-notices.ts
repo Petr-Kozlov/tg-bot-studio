@@ -1,4 +1,4 @@
-import { GrammyError, InputFile, type Context } from 'grammy';
+import { GrammyError, HttpError, InputFile, type Context } from 'grammy';
 import { Logger } from '@nestjs/common';
 import { escapeHtml } from '../../common/utils/telegram-text.util';
 import { scheduleNoticeDelete } from '../../common/utils/notice-delete.util';
@@ -108,11 +108,37 @@ export async function sendUnlockNotices(c: Context, db: PrismaService) {
         );
       }
     }
+    let sendPublicly = false;
     const send = async (text: string, formatted: boolean) => {
       const format = formatted ? { parse_mode: 'HTML' as const } : {};
-      const sent = photo
-        ? await c.replyWithPhoto(photo, { ...options, ...format, caption: text })
-        : await c.reply(text, { ...options, ...format });
+      const deliver = (delivery: Pick<NonNullable<Parameters<Context['reply']>[1]>,
+        'reply_parameters' | 'reply_markup' | 'ephemeral_message_parameters'>) => photo
+        ? c.replyWithPhoto(photo, { ...delivery, ...format, caption: text })
+        : c.reply(text, { ...delivery, ...format });
+
+      if (!sendPublicly) {
+        const ephemeral = { ...options, ephemeral_message_parameters: { receiver_user_id: Number(row.user_id) } };
+        for (const reply_parameters of [options.reply_parameters, undefined]) {
+          try {
+            await deliver({ ...ephemeral, reply_parameters });
+            return;
+          } catch (error) {
+            if (error instanceof HttpError) throw error;
+            if (reply_parameters && error instanceof GrammyError && error.error_code === 400) {
+              const { description } = error;
+              const unsupported = /unsupported|not[ _](?:supported|allowed|available)|(?:does not|doesn't) support|forbidden|disabled/i;
+              const replyRejected = /reply_parameters|(?:message.to.reply|reply(?:.to)?.message).not.found|(?:can't|cannot) reply/i.test(description) ||
+                (/reply|replies/i.test(description) && unsupported.test(description));
+              if (replyRejected) continue;
+            }
+            Logger.warn('Unable to send ephemeral achievement notification; sending publicly', 'AchievementRuntime');
+            sendPublicly = true;
+            break;
+          }
+        }
+      }
+
+      const sent = await deliver(options);
       scheduleNoticeDelete(c.api, batch.chat, sent.message_id, config);
     };
     if (html) {

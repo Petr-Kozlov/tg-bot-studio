@@ -8,6 +8,10 @@ export type ChatContextLine = { authorName: string; text: string };
 type ChatScope = { botId: string; chatId: string };
 type ThreadScope = ChatScope & { threadId: number };
 
+export function chatThreadId(message: Pick<Message, 'is_topic_message' | 'message_thread_id'>): number {
+  return message.is_topic_message === true ? message.message_thread_id ?? 0 : 0;
+}
+
 export function chatContextLimit(value: unknown): number {
   const count = typeof value === 'string' && value.trim() ? Number(value) : value;
   return typeof count === 'number' && Number.isFinite(count)
@@ -82,7 +86,7 @@ export class ChatContext {
       try {
         await next();
         if (entry.deleted || skipped.has(message) || !limit || message.forward_origin) return;
-        const thread = { ...scope, threadId: message.message_thread_id ?? 0 };
+        const thread = { ...scope, threadId: chatThreadId(message) };
         const text = chatMessageText(message);
         if (ctx.editedMessage) await this.edit(thread, message.message_id, text);
         else await this.record(thread, limit, message, from.id, telegramDisplayName(from), text, receivedAt);

@@ -89,7 +89,7 @@ test('applies extractor changes, throttles ordinary messages and filters returne
       expect(JSON.parse(input)).toMatchObject({ address_as: null, facts: [], message: 'Я делаю игры' });
       return JSON.stringify({
         address_as: ' Ир ',
-        add: [...Array.from({ length: 12 }, (_, i) => 'Проект ' + i), ' ПРОЕКТ 9 ',
+        add: [...Array.from({ length: 12 }, (_, i) => 'Проект ' + String(i).padStart(2, '0')), ' ПРОЕКТ 09 ',
           'Отправлять письма на private@example.org', 'У меня диабет', 'Зарплата 2000', '+7 (999) 123-45-67', 'Я'.repeat(121)],
         remove: [],
         forget_all: false,
@@ -98,9 +98,9 @@ test('applies extractor changes, throttles ordinary messages and filters returne
     let profile = await members.read(key);
     expect(profile?.addressAs).toBe('Ир');
     expect(profile?.facts).toHaveLength(12);
-    expect(profile?.facts[0]).toBe('Проект 1');
-    expect(profile?.facts.at(-1)).toBe('Я'.repeat(120));
-    expect(profile?.facts.filter(fact => fact.toLowerCase() === 'проект 9')).toHaveLength(1);
+    expect(profile?.facts[0]).toBe('Проект 01');
+    expect(profile?.facts.at(-1)).toBe('Я'.repeat(80));
+    expect(profile?.facts.filter(fact => fact.toLowerCase() === 'проект 09')).toHaveLength(1);
     await extract(members, key, identity, 'Мой новый проект', async () => { calls++; return unchanged; });
     expect(calls).toBe(1);
 
@@ -110,11 +110,11 @@ test('applies extractor changes, throttles ordinary messages and filters returne
 
     await extract(members, key, { displayName: 'Ира', username: null }, 'забудь первый проект', async (_prompt, input) => {
       calls++;
-      expect(JSON.parse(input).facts[0]).toBe('1. Проект 1');
+      expect(JSON.parse(input).facts[0]).toBe('1. Проект 01');
       return '{"address_as":null,"add":["Godot"],"remove":[1],"forget_all":false}';
     }, true);
     profile = await members.read(key);
-    expect(profile?.facts[0]).toBe('Проект 2');
+    expect(profile?.facts[0]).toBe('Проект 02');
     expect(profile?.facts.at(-1)).toBe('Godot');
     expect(await db.aiMemberProfile.findFirst()).toMatchObject({ displayName: 'Ира', username: null });
 
@@ -173,6 +173,77 @@ test('a first extraction without safe facts or a safe address leaves no profile'
       forget_all: false,
     }), true);
     expect(await members.read(key)).toBeNull();
+    expect(await db.aiMemberProfile.count()).toBe(0);
+  });
+});
+
+test('normalizes and deduplicates extracted facts while retaining short Latin names', async () => {
+  await withMemory(async (_db, members) => {
+    const collect = (add: string[]) => extract(members, key, identity, 'запомни мой проект', async () =>
+      JSON.stringify({ ...JSON.parse(unchanged), add }), true);
+    await collect([
+      'built confidential AI on hardware',
+      'Создал конфиденциальный ИИ на железе',
+      '  6.  • интересуется   разработкой игр ',
+      'ИНТЕРЕСУЕТСЯ разработкой игр!',
+      'Godot Engine',
+      'Проект 1',
+      '2.5D platformer',
+      'Работает в Unity',
+      'author predicts that another user will leave',
+    ]);
+    await collect([
+      'Проект 10',
+      'проект  1!',
+      ' - 2) из Казани',
+    ]);
+    expect(await members.read(key)).toEqual({
+      addressAs: null,
+      facts: [
+        'Создал конфиденциальный ИИ на железе', 'интересуется разработкой игр', 'Godot Engine',
+        'Проект 1', '2.5D platformer', 'Работает в Unity', 'Проект 10', 'из Казани',
+      ],
+    });
+  });
+});
+
+test('keeps Studio facts intact and only uses free slots for extractor additions', async () => {
+  await withMemory(async (_db, members) => {
+    const controller = new AiAssistantController({} as never, {} as never, members);
+    const english = 'I build browser games professionally';
+    const long = 'Делает игру '.padEnd(120, 'я');
+    const saved = [english, long, ...Array.from({ length: 10 }, (_, i) => 'Игра ' + i)];
+    await members.setAddress(key, identity, 'Ира');
+    await controller.editProfile(key.botId, key.chatId, key.userId, { facts: saved });
+    const collect = (add: string[], remove: number[] = []) => extract(members, key, identity, 'запомни мой проект', async () =>
+      JSON.stringify({ ...JSON.parse(unchanged), add, remove }), true);
+
+    await collect([]);
+    await collect(['из Казани']);
+    expect((await members.read(key))?.facts).toEqual(saved);
+
+    await collect(['игра  1!', 'из Казани'], [1]);
+    expect((await members.read(key))?.facts).toEqual([...saved.slice(1), 'из Казани']);
+  });
+});
+
+test('deletes profiles emptied by extraction or Studio and preserves an address without facts', async () => {
+  await withMemory(async (db, members) => {
+    const emptyAddress = await members.setAddress(key, identity, '  ');
+    expect(emptyAddress).toBe(false);
+    expect(await db.aiMemberProfile.count()).toBe(0);
+    await extract(members, key, identity, 'запомни мой город', async () =>
+      unchanged.replace('"add":[]', '"add":["из Казани"]'), true);
+    await extract(members, key, identity, 'забудь мой город', async () =>
+      unchanged.replace('"remove":[]', '"remove":[1]'), true);
+    expect(await db.aiMemberProfile.count()).toBe(0);
+
+    const controller = new AiAssistantController({} as never, {} as never, members);
+    await members.setAddress(key, identity, 'Ира');
+    await members.edit(key, { facts: ['из Казани'] });
+    await controller.editProfile(key.botId, key.chatId, key.userId, { facts: [] });
+    expect(await members.read(key)).toEqual({ addressAs: 'Ира', facts: [] });
+    expect(await controller.editProfile(key.botId, key.chatId, key.userId, { address_as: null })).toEqual({ ok: true });
     expect(await db.aiMemberProfile.count()).toBe(0);
   });
 });
@@ -268,7 +339,7 @@ test('stores the newest chat messages per bot and chat, omits the current messag
 });
 
 test('limits the profile and chat blocks and keeps the latest chat lines', () => {
-  const facts = Array.from({ length: 12 }, (_, i) => i + 'а'.repeat(118));
+  const facts = Array.from({ length: 12 }, (_, i) => String(i).padStart(2, '0') + 'а'.repeat(78));
   const profile = boundedMemberProfile({ addressAs: 'Сир', facts });
   expect(JSON.stringify(profile).length).toBeLessThanOrEqual(600);
   expect(profile.facts).not.toContain(facts[0]);
@@ -838,6 +909,44 @@ test('Gemini answers messages without running automatic profile extraction', asy
     expect(group.jobs).toEqual([]);
     expect(await members.read(key)).toBeNull();
   });
+});
+
+test('reads and edits ordinary group replies in chat context thread zero', async () => {
+  await withMemory(async (db, members, context) => {
+    const windows: unknown[] = [];
+    const { send, edit } = groupFixture(members, context, { chatContextMessages: 5 }, async (_cfg, _history, actor) => {
+      windows.push(actor.chatContext);
+      return 'Ответ';
+    });
+    await send('Реплика в ветке ответа', { message_thread_id: 23 });
+    await edit('Исправленная реплика', { message_id: 1, message_thread_id: 23 });
+    await send('Реплика без ветки');
+    await send('@GameDevBot Вопрос', { message_thread_id: 24 });
+    expect(windows).toEqual([[
+      { authorName: 'Ирина', text: 'Исправленная реплика' },
+      { authorName: 'Ирина', text: 'Реплика без ветки' },
+    ]]);
+    expect(await db.aiChatMessage.count({ where: { threadId: 0 } })).toBe(3);
+  });
+});
+
+test('loads and saves separate game conversations in ordinary group reply threads', async () => {
+  await withGameDirectory(() => withMemory(async (_db, members, context) => {
+    const thread = { message_thread_id: 23 };
+    const game = new GameMemory(key.botId, key.chatId, 23, Number(key.userId));
+    const requests: string[][] = [];
+    const group = groupFixture(members, context, { gameModel: 'games' }, async (_cfg, history) => {
+      requests.push(history.map(turn => turn.content));
+      return 'Ответ';
+    });
+    await group.send('@GameDevBot Начнём игру', thread);
+    expect((await game.read())?.history.map(turn => turn.content)).toEqual(['Начнём игру', 'Ответ']);
+    await group.send('@GameDevBot Другая игра', { message_thread_id: 24 });
+    await group.send('@GameDevBot Продолжим игру', thread);
+    expect(requests).toEqual([
+      ['Начнём игру'], ['Другая игра'], ['Начнём игру', 'Ответ', 'Продолжим игру'],
+    ]);
+  }));
 });
 
 test('chat context runs after moderation and gives the model the full preceding window for its topic', async () => {

@@ -1,5 +1,5 @@
 import 'reflect-metadata';
-import { Bot, InputFile } from 'grammy';
+import { Bot, Context, HttpError, InputFile } from 'grammy';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { persistIcon } from '../modules/achievements/achievement-icons';
@@ -11,6 +11,7 @@ import { findModule } from '../bot-engine/module-registry';
 import { collection } from '../modules/achievements/achievement.service';
 import { AchievementRuntime } from '../modules/achievements/achievement.runtime';
 import { SocialRatingRuntime } from '../modules/social-rating/social-rating.runtime';
+import { beginUnlockNotices, captureUnlocks, sendUnlockNotices } from '../modules/achievements/unlock-notices';
 
 test('awards one point per giver and original group message; ranks the last 30 days', async () => {
   const priorDataDir = process.env.DATA_DIR;
@@ -238,6 +239,7 @@ test('awards one point per giver and original group message; ranks the last 30 d
     const output: {
       photo?: unknown;
       text: string;
+      ephemeral_message_parameters?: { receiver_user_id: number };
       reply_parameters?: { message_id: number };
       reply_markup?: unknown;
     }[] = [];
@@ -317,6 +319,8 @@ test('awards one point per giver and original group message; ranks the last 30 d
       }
       expect(output.map((x) => x.reply_parameters?.message_id)).toEqual([message_id, message_id]);
       expect(output[0].text).toContain('+1');
+      expect(output[0].ephemeral_message_parameters).toBeUndefined();
+      expect(output[1].ephemeral_message_parameters).toEqual({ receiver_user_id: person.id });
       expect(output[1].text).toContain(person.first_name + ' открывает ачивку «Первая помощь»');
       expect(output[1].text).toContain('1 из 2');
       if (mode === 'reaction') expect(output[1].photo).toBeInstanceOf(InputFile);
@@ -333,4 +337,76 @@ test('awards one point per giver and original group message; ranks the last 30 d
     else process.env.DATA_DIR = priorDataDir;
     rmSync(testData, { recursive: true, force: true });
   }
+});
+
+test.each([
+  ['Bad Request: ephemeral_message_parameters is not supported', 400, 'public'],
+  ["Bad Request: can't reply to a regular message with an ephemeral message", 400, 'without reply'],
+  ['Forbidden: bot must be an administrator to send ephemeral messages', 403, 'public'],
+  ['Bad Request: chat not found', 400, 'public'],
+  ['Network request failed', null, 'network'],
+] as const)('handles achievement send error %s', async (description, code, result) => {
+  const bot = new Bot('42:test', {
+    botInfo: { id: 42, is_bot: true, first_name: 'Test', username: 'GameDevChatBot' } as never,
+  });
+  const ctx = new Context({
+    update_id: 1,
+    message: {
+      message_id: 51,
+      chat: { id: -100, type: 'group', title: 'GameDev' },
+      date: 1,
+      text: 'Спасибо',
+      from: { id: 12, is_bot: false, first_name: 'Ира' },
+    },
+  }, bot.api, bot.botInfo);
+  const sends: Record<string, unknown>[] = [];
+  const deletions: unknown[] = [];
+  bot.api.config.use(async (_prev, method, payload) => {
+    if (method === 'deleteMessage') {
+      deletions.push(payload);
+      return { ok: true, result: true } as never;
+    }
+    expect(String(method)).toBe('sendMessage');
+    sends.push(payload);
+    if (sends.length === 1) {
+      if (code === null) throw new HttpError(description, new Error('Connection reset'));
+      return { ok: false, error_code: code, description };
+    }
+    return { ok: true, result: { message_id: 52 } } as never;
+  });
+  const tx = {
+    $queryRaw: async (sql: TemplateStringsArray) => sql[0].includes('MAX(rowid)')
+      ? [{ id: 0n }]
+      : [{ icon: '', title: 'Первый балл', description: '', user_id: '13', author_name: 'Маша' }],
+  };
+  const db = {
+    $transaction: (work: (client: typeof tx) => unknown) => work(tx),
+    $queryRaw: async () => [{ opened: 1n, total: 1n }],
+  } as never;
+  beginUnlockNotices(ctx, 'b', -100, {
+    notifyUnlock: true, unlockText: '{title}', unlockButton: 'Коллекция', noticeDeleteSeconds: 1,
+  });
+  await captureUnlocks(ctx, db, 50, async () => undefined);
+  const sent = sendUnlockNotices(ctx, db);
+  if (result === 'network') {
+    await expect(sent).rejects.toBeInstanceOf(HttpError);
+    expect(sends).toHaveLength(1);
+    return;
+  }
+  await sent;
+  expect(sends).toHaveLength(2);
+  expect(sends[0]).toMatchObject({
+    ephemeral_message_parameters: { receiver_user_id: 13 },
+    reply_parameters: { message_id: 50 },
+    reply_markup: { inline_keyboard: [[{ text: 'Коллекция', callback_data: 'ach:list' }]] },
+  });
+  if (result === 'public') {
+    expect(sends[1].ephemeral_message_parameters).toBeUndefined();
+    expect(sends[1].reply_parameters).toEqual({ message_id: 50 });
+  } else {
+    expect(sends[1].ephemeral_message_parameters).toEqual({ receiver_user_id: 13 });
+    expect(sends[1].reply_parameters).toBeUndefined();
+  }
+  await new Promise(resolve => setTimeout(resolve, 1100));
+  expect(deletions).toEqual(result === 'public' ? [{ chat_id: '-100', message_id: 52 }] : []);
 });
