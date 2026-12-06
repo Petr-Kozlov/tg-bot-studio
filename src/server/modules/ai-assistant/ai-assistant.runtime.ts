@@ -10,6 +10,7 @@ import { SystemSettingsService } from '../../database/system-settings.service';
 import { registerGroupChat } from './group-chat';
 import { ChatContext } from './chat-context';
 import { ContextSummary } from './context-summary';
+import { DailyDigest } from './daily-digest';
 import { MemberMemory } from './member-memory';
 import { escapeHtml } from '../../common/utils/telegram-text.util';
 
@@ -35,6 +36,7 @@ export class AiAssistantRuntime extends BotModuleHandler {
     private readonly members: MemberMemory,
     private readonly context: ChatContext,
     private readonly summaries: ContextSummary,
+    private readonly digest: DailyDigest,
     registry: ModuleHandlerRegistry,
   ) {
     super();
@@ -53,6 +55,7 @@ export class AiAssistantRuntime extends BotModuleHandler {
         members: this.members,
         context: this.context,
         summaries: this.summaries,
+        digest: this.digest,
       });
       return;
     }

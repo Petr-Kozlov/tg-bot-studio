@@ -28,6 +28,7 @@ export function extractionMemberKey(botId: string, userId: string): string {
 
 const chatSummaryEpochs = new Map<string, number>();
 const conversationSummaryEpochs = new Map<string, number>();
+const dailyDigestEpochs = new Map<string, number>();
 
 export function chatSummaryEraseEpoch(botId: string): number {
   return chatSummaryEpochs.get(botId) ?? 0;
@@ -35,6 +36,14 @@ export function chatSummaryEraseEpoch(botId: string): number {
 
 export function markChatSummariesErased(botId: string): void {
   chatSummaryEpochs.set(botId, (chatSummaryEpochs.get(botId) ?? 0) + 1);
+}
+
+export function dailyDigestEraseEpoch(botId: string): number {
+  return dailyDigestEpochs.get(botId) ?? 0;
+}
+
+export function markDailyDigestErased(botId: string): void {
+  dailyDigestEpochs.set(botId, (dailyDigestEpochs.get(botId) ?? 0) + 1);
 }
 
 export function conversationSummaryEraseEpoch(botId: string, userId: string): number {
@@ -254,14 +263,17 @@ export class MemberMemory {
 
   async forget(key: MemberKey): Promise<void> {
     markConversationSummariesErased(key.botId, key.userId);
+    markDailyDigestErased(key.botId);
     try {
       await this.prisma.$transaction([
         writeDeletionMarker(this.prisma, key.botId, profileMarkerKey(key), memberMemoryTime()),
         this.prisma.aiMemberProfile.deleteMany({ where: key }),
         this.prisma.aiContextSummary.deleteMany({ where: key }),
+        this.prisma.aiDailyStat.deleteMany({ where: key }),
       ]);
     } finally {
       markConversationSummariesErased(key.botId, key.userId);
+      markDailyDigestErased(key.botId);
     }
   }
 
@@ -281,6 +293,7 @@ export class MemberMemory {
       stamp = memberMemoryTime();
       markChatSummariesErased(botId);
       markConversationSummariesErased(botId, userId);
+      markDailyDigestErased(botId);
       try {
         return await this.prisma.$transaction(async tx => {
           if (receivedAt !== undefined) {
@@ -295,11 +308,14 @@ export class MemberMemory {
           await tx.aiMemberProfile.deleteMany({ where: key });
           await tx.aiChatMessage.deleteMany({ where: { botId, userId } });
           await tx.aiContextSummary.deleteMany({ where: { botId, userId: { in: [userId, ''] } } });
+          await tx.aiDailyStat.deleteMany({ where: { botId, userId } });
+          await tx.aiDailyNote.deleteMany({ where: { botId, chatId: key.chatId } });
           return true;
         });
       } finally {
         markChatSummariesErased(botId);
         markConversationSummariesErased(botId, userId);
+        markDailyDigestErased(botId);
       }
     });
     const queue = this.jobs.get(id);

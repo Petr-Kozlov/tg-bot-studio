@@ -5,6 +5,7 @@ import { AiAssistantService } from './ai-assistant.service';
 import { AiAssistantRuntime } from './ai-assistant.runtime';
 import { ChatContext } from './chat-context';
 import { ContextSummary } from './context-summary';
+import { DailyDigest } from './daily-digest';
 import { MemberMemory } from './member-memory';
 
 /**
@@ -12,7 +13,7 @@ import { MemberMemory } from './member-memory';
  */
 @Module({
   controllers: [AiAssistantController, AiGamesController],
-  providers: [AiAssistantService, AiAssistantRuntime, ChatContext, ContextSummary, MemberMemory],
-  exports: [AiAssistantService],
+  providers: [AiAssistantService, AiAssistantRuntime, ChatContext, ContextSummary, DailyDigest, MemberMemory],
+  exports: [AiAssistantService, DailyDigest],
 })
 export class AiAssistantModule {}

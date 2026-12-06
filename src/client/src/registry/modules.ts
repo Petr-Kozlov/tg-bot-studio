@@ -33,6 +33,8 @@ export interface ConfigField {
     | 'buttonBuilder';
   options?: string[];
   help?: string;
+  placeholder?: string;
+  defaultValue?: boolean | string | number;
   connectionTypes?: string[];
 }
 
@@ -76,6 +78,8 @@ export interface CrudField {
     | 'mediaUpload';
   options?: string[];
   help?: string;
+  placeholder?: string;
+  defaultValue?: boolean | string | number;
   connectionTypes?: string[];
 }
 
@@ -906,6 +910,12 @@ export const MODULES: ModuleEntry[] = [
       { key: 'chatContextMessages', type: 'number', label: 'Сообщений чата в контексте', help: '0 — выключено. Включайте явно: бот будет хранить последние N сообщений группы.' },
       { key: 'chatSummary', type: 'switch', label: 'Сжимать старые сообщения чата в сводку' },
       { key: 'conversationSummary', type: 'switch', label: 'Сжимать старую переписку с участником в сводку' },
+      { key: 'dailyDigest', type: 'switch', label: 'Публиковать итог дня в чат' },
+      { key: 'dailyDigestTime', type: 'text', label: 'Время итога (ЧЧ:ММ)', placeholder: '21:00', help: 'По умолчанию 21:00.' },
+      { key: 'dailyDigestTimezone', type: 'text', label: 'Часовой пояс итога', placeholder: 'Europe/Moscow', help: 'IANA, по умолчанию Europe/Moscow.' },
+      { key: 'dailyDigestTopMembers', type: 'switch', label: 'Показывать самых активных', defaultValue: true, help: 'По умолчанию включено.' },
+      { key: 'dailyDigestMinMessages', type: 'number', label: 'Минимум сообщений для итога дня', placeholder: '10', help: 'По умолчанию 10. Если за день меньше — итог не публикуется.' },
+      { key: 'digestModel', type: 'text', label: 'Модель для итога дня', help: 'По умолчанию openai/gpt-oss-120b для Groq, основная модель для других провайдеров.' },
       { key: 'groupRequestLimit', type: 'number', label: 'Обращений к AI на участника', help: 'Общий лимит для переписки, файлов и игр в группе.' },
       { key: 'groupWindowMinutes', type: 'number', label: 'Период лимита (минуты)', help: 'Скользящее окно: каждое обращение освобождает место через указанное число минут.' },
       {

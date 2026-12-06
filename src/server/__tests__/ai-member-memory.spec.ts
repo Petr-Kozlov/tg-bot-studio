@@ -56,9 +56,14 @@ async function withMemory(run: (db: PrismaClient, members: MemberMemory, context
     for (const sql of migration.split(';').filter(part => part.trim())) await db.$executeRawUnsafe(sql);
     const summaryMigration = readFileSync('prisma/migrations/20261206000000_ai_context_summaries/migration.sql', 'utf8');
     for (const sql of summaryMigration.split(';').filter(part => part.trim())) await db.$executeRawUnsafe(sql);
+    const digestMigration = readFileSync('prisma/migrations/20261207000000_ai_daily_digest/migration.sql', 'utf8');
+    for (const sql of digestMigration.split(';').filter(part => part.trim())) await db.$executeRawUnsafe(sql);
     await run(db, new MemberMemory(db as PrismaService), new ChatContext(db as PrismaService));
   } finally {
     try {
+      await db.$executeRawUnsafe('DROP TABLE IF EXISTS ai_daily_digests');
+      await db.$executeRawUnsafe('DROP TABLE IF EXISTS ai_daily_notes');
+      await db.$executeRawUnsafe('DROP TABLE IF EXISTS ai_daily_stats');
       await db.$executeRawUnsafe('DROP TABLE IF EXISTS ai_context_summaries');
       await db.$executeRawUnsafe('DROP TABLE IF EXISTS ai_chat_messages');
       await db.$executeRawUnsafe('DROP TABLE IF EXISTS ai_member_profiles');

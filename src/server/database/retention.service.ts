@@ -14,6 +14,7 @@ const DEFAULTS = {
   sessionsDays: 30,
   flowStateOrphanDays: 30,
   volumeKeysDays: 7,
+  aiDailyDigestDays: 7,
 } as const;
 
 /**
@@ -104,6 +105,28 @@ export class RetentionService implements OnModuleInit, OnApplicationShutdown {
             .deleteMany({ where: { deletedAt: null, updatedAt: { lt: Date.now() - 2 * 86_400_000 } } })
             .then((r) => r.count),
       ]);
+
+      const digestDays = this.window('RETENTION_AI_DAILY_DIGEST_DAYS', DEFAULTS.aiDailyDigestDays);
+      if (digestDays > 0) {
+        const digestDayCutoff = new Date(Date.now() - digestDays * 86_400_000).toISOString().slice(0, 10);
+        passes.push(
+          [
+            'ai_daily_stats',
+            digestDays,
+            () => this.prisma.aiDailyStat.deleteMany({ where: { day: { lt: digestDayCutoff } } }).then((r) => r.count),
+          ],
+          [
+            'ai_daily_notes',
+            digestDays,
+            () => this.prisma.aiDailyNote.deleteMany({ where: { day: { lt: digestDayCutoff } } }).then((r) => r.count),
+          ],
+          [
+            'ai_daily_digests',
+            digestDays,
+            () => this.prisma.aiDailyDigest.deleteMany({ where: { day: { lt: digestDayCutoff } } }).then((r) => r.count),
+          ],
+        );
+      }
 
       const supportCutoff = lt(this.window('RETENTION_SUPPORT_DAYS', DEFAULTS.supportMessagesDays));
       if (supportCutoff) {

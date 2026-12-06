@@ -21,9 +21,14 @@ async function withMemory(run: (db: PrismaClient) => Promise<void>) {
     for (const sql of migration.split(';').filter(part => part.trim())) await db.$executeRawUnsafe(sql);
     const summaryMigration = readFileSync('prisma/migrations/20261206000000_ai_context_summaries/migration.sql', 'utf8');
     for (const sql of summaryMigration.split(';').filter(part => part.trim())) await db.$executeRawUnsafe(sql);
+    const digestMigration = readFileSync('prisma/migrations/20261207000000_ai_daily_digest/migration.sql', 'utf8');
+    for (const sql of digestMigration.split(';').filter(part => part.trim())) await db.$executeRawUnsafe(sql);
     await run(db);
   } finally {
     try {
+      await db.$executeRawUnsafe('DROP TABLE IF EXISTS ai_daily_digests');
+      await db.$executeRawUnsafe('DROP TABLE IF EXISTS ai_daily_notes');
+      await db.$executeRawUnsafe('DROP TABLE IF EXISTS ai_daily_stats');
       await db.$executeRawUnsafe('DROP TABLE IF EXISTS ai_context_summaries');
       await db.$executeRawUnsafe('DROP TABLE IF EXISTS ai_chat_messages');
       await db.$executeRawUnsafe('DROP TABLE IF EXISTS ai_member_profiles');
@@ -43,6 +48,8 @@ function privacyRuntime(db: PrismaClient) {
     aiMemberProfile: db.aiMemberProfile,
     aiChatMessage: db.aiChatMessage,
     aiContextSummary: db.aiContextSummary,
+    aiDailyStat: db.aiDailyStat,
+    aiDailyNote: db.aiDailyNote,
     botUser: { ...empty, findUnique: async () => null },
     chatWarn: empty,
     aiChatHistory: empty,
@@ -135,6 +142,9 @@ test('retention prunes AI group context with the configured history cutoff and h
     const prisma = {
       aiChatMessage: db.aiChatMessage,
       aiContextSummary: db.aiContextSummary,
+      aiDailyStat: db.aiDailyStat,
+      aiDailyNote: db.aiDailyNote,
+      aiDailyDigest: db.aiDailyDigest,
       aiMemberExtraction: db.aiMemberExtraction,
       aiChatHistory: {
         deleteMany: async ({ where }: { where: { createdAt: { lt: string } } }) => {

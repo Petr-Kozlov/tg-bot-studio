@@ -58,6 +58,7 @@ async function withDb(
     for (const file of [
       'prisma/migrations/20261202000000_ai_member_memory/migration.sql',
       'prisma/migrations/20261206000000_ai_context_summaries/migration.sql',
+      'prisma/migrations/20261207000000_ai_daily_digest/migration.sql',
     ]) {
       const migration = readFileSync(file, 'utf8');
       for (const sql of migration.split(';').filter(part => part.trim())) await db.$executeRawUnsafe(sql);
@@ -70,6 +71,9 @@ async function withDb(
     );
   } finally {
     try {
+      await db.$executeRawUnsafe('DROP TABLE IF EXISTS ai_daily_digests');
+      await db.$executeRawUnsafe('DROP TABLE IF EXISTS ai_daily_notes');
+      await db.$executeRawUnsafe('DROP TABLE IF EXISTS ai_daily_stats');
       await db.$executeRawUnsafe('DROP TABLE IF EXISTS ai_context_summaries');
       await db.$executeRawUnsafe('DROP TABLE IF EXISTS ai_chat_messages');
       await db.$executeRawUnsafe('DROP TABLE IF EXISTS ai_member_profiles');
@@ -418,6 +422,9 @@ test('appending pending turns refreshes updated_at so retention does not prune f
     const retentionPrisma = {
       aiChatMessage: db.aiChatMessage,
       aiContextSummary: db.aiContextSummary,
+      aiDailyStat: db.aiDailyStat,
+      aiDailyNote: db.aiDailyNote,
+      aiDailyDigest: db.aiDailyDigest,
       aiMemberExtraction: db.aiMemberExtraction,
       aiChatHistory: empty,
       supportMessage: empty,
@@ -703,6 +710,8 @@ test('forgetFromGroup, studio forget, privacy deletion, and retention manage sum
       aiMemberProfile: db.aiMemberProfile,
       aiChatMessage: db.aiChatMessage,
       aiContextSummary: db.aiContextSummary,
+      aiDailyStat: db.aiDailyStat,
+      aiDailyNote: db.aiDailyNote,
       botUser: { ...empty, findUnique: async () => null },
       chatWarn: empty,
       aiChatHistory: empty,
@@ -732,6 +741,9 @@ test('forgetFromGroup, studio forget, privacy deletion, and retention manage sum
     const retentionPrisma = {
       aiChatMessage: db.aiChatMessage,
       aiContextSummary: db.aiContextSummary,
+      aiDailyStat: db.aiDailyStat,
+      aiDailyNote: db.aiDailyNote,
+      aiDailyDigest: db.aiDailyDigest,
       aiMemberExtraction: db.aiMemberExtraction,
       aiChatHistory: retentionEmpty,
       supportMessage: retentionEmpty,

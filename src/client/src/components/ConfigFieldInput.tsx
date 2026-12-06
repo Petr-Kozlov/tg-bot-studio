@@ -186,9 +186,16 @@ export function ConfigFieldInput({
 
   const baseProps = {
     label: field.label,
+    placeholder: field.placeholder,
     fullWidth: true,
     size: 'small' as const,
-    slotProps: helpAdornment ? { input: { endAdornment: helpAdornment } } : undefined,
+    slotProps:
+      helpAdornment || field.placeholder
+        ? {
+            ...(helpAdornment ? { input: { endAdornment: helpAdornment } } : {}),
+            ...(field.placeholder ? { inputLabel: { shrink: true } } : {}),
+          }
+        : undefined,
   };
 
   switch (field.type) {
@@ -228,7 +235,7 @@ export function ConfigFieldInput({
             }}
           >
             <Switch
-              checked={Boolean(value)}
+              checked={value === undefined ? Boolean(field.defaultValue) : Boolean(value)}
               onChange={(event) => onChange(event.target.checked)}
               slotProps={{
                 input: { 'aria-labelledby': `${field.key}-label` },
@@ -392,13 +399,19 @@ function TranslatableTextField({
             size="small"
             fullWidth
             label={field.label}
+            placeholder={field.placeholder}
             multiline={multiline}
             minRows={multiline ? 3 : undefined}
             value={value}
             onChange={(event) => onChange(event.target.value)}
-            slotProps={{
-              input: helpAdornment ? { endAdornment: helpAdornment } : undefined,
-            }}
+            slotProps={
+              helpAdornment || field.placeholder
+                ? {
+                    ...(helpAdornment ? { input: { endAdornment: helpAdornment } } : {}),
+                    ...(field.placeholder ? { inputLabel: { shrink: true } } : {}),
+                  }
+                : undefined
+            }
           />
         </Box>
         {action}

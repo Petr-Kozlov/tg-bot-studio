@@ -3,6 +3,7 @@ import { Logger } from '@nestjs/common';
 import { InputFile, type Bot } from 'grammy';
 import { chatContextLimit, chatThreadId, telegramDisplayName, type ChatContext } from './chat-context';
 import { CHAT_SUMMARY_HARD_EXTRA, type ContextSummary } from './context-summary';
+import type { DailyDigest } from './daily-digest';
 import { explicitMemory, memberMemoryTime, parseProfileRequest, type MemberMemory } from './member-memory';
 import { applyDocumentEdits, DocumentError, readSourceDocument, type SourceDocument } from './source-document';
 import { GameMemory, gameEdit, specificGameEdit } from './game-memory';
@@ -20,7 +21,7 @@ export function registerGroupChat(
   ai: Pick<AiAssistantService, 'groupAnswer' | 'postComment' | 'isConfigured' | 'spontaneousAvailable'> &
     Partial<Pick<AiAssistantService, 'usernameCandidate' | 'extractProfile' | 'summarizeContext'>>,
   botId: string,
-  stores?: { members: MemberMemory; context: ChatContext; summaries?: ContextSummary },
+  stores?: { members: MemberMemory; context: ChatContext; summaries?: ContextSummary; digest?: DailyDigest },
 ) {
   if (!chat) return;
   const scope = { botId, chatId: chat };
@@ -33,11 +34,21 @@ export function registerGroupChat(
     ? {
         maxRows: limit + CHAT_SUMMARY_HARD_EXTRA,
         afterRecord: (thread: { botId: string; chatId: string; threadId: number }) => {
-          void stores.summaries!.scheduleChatCompression(thread, limit, (prompt, input) => summarize(config, prompt, input));
+          void stores.summaries!.scheduleChatCompression(
+            thread,
+            limit,
+            (prompt, input) => summarize(config, prompt, input),
+            undefined,
+            config.dailyDigestTimezone,
+          );
         },
       }
     : undefined;
-  const moderation = stores?.context.watch(bot, scope, raw ? null : limit, chatSummaryHook);
+  const dailyStatsHook = !raw && config.dailyDigest === true && stores?.digest
+    ? (message: Parameters<DailyDigest['recordMessage']>[1], from: Parameters<DailyDigest['recordMessage']>[2], receivedAt: number) =>
+        stores.digest!.recordMessage(scope, message, from, config.dailyDigestTimezone, receivedAt)
+    : undefined;
+  const moderation = stores?.context.watch(bot, scope, raw ? null : limit, chatSummaryHook, dailyStatsHook);
   const memberKey = (userId: number) => ({ ...scope, userId: String(userId) });
 
   if (stores) {

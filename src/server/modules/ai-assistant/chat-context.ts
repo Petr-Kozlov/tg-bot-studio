@@ -32,6 +32,27 @@ export function chatMessageText(message: Message): string {
     (message.photo ? '[фото]' : message.document ? '[файл ' + (message.document.file_name || 'без имени') + ']' : '');
 }
 
+function isServiceMessage(message: Message): boolean {
+  return Boolean(
+    message.new_chat_members ||
+    message.left_chat_member ||
+    message.new_chat_title ||
+    message.new_chat_photo ||
+    message.delete_chat_photo ||
+    message.group_chat_created ||
+    message.supergroup_chat_created ||
+    message.channel_chat_created ||
+    message.pinned_message ||
+    message.migrate_to_chat_id ||
+    message.migrate_from_chat_id ||
+    message.forum_topic_created ||
+    message.forum_topic_edited ||
+    message.forum_topic_closed ||
+    message.forum_topic_reopened ||
+    message.message_auto_delete_timer_changed,
+  );
+}
+
 export function boundedChatContext(messages: ChatContextLine[]): { author: string; text: string }[] {
   const lines: { author: string; text: string }[] = [];
   let length = 2;
@@ -57,6 +78,7 @@ export class ChatContext {
     scope: ChatScope,
     limit: number | null,
     onRecorded?: { maxRows: number; afterRecord: (thread: ThreadScope) => void },
+    onHumanMessage?: (message: Message, from: User, receivedAt: number) => Promise<void> | void,
   ) {
     const active = new Map<number, { deleted: boolean; count: number }>();
     const skipped = new WeakSet<Message>();
@@ -90,7 +112,13 @@ export class ChatContext {
       active.set(message.message_id, entry);
       try {
         await next();
-        if (entry.deleted || skipped.has(message) || !limit || message.forward_origin) return;
+        if (entry.deleted) return;
+        if (!ctx.editedMessage && onHumanMessage && !isServiceMessage(message)) {
+          await Promise.resolve(onHumanMessage(message, from, receivedAt)).catch(() =>
+            this.logger.warn('Unable to process AI human message hook'),
+          );
+        }
+        if (skipped.has(message) || !limit || message.forward_origin) return;
         const thread = { ...scope, threadId: chatThreadId(message) };
         const text = chatMessageText(message);
         if (ctx.editedMessage) await this.edit(thread, message.message_id, text);

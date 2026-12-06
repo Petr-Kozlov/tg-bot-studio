@@ -8,6 +8,7 @@ import { GameMemory } from '../ai-assistant/game-memory';
 import {
   markChatSummariesErased,
   markConversationSummariesErased,
+  markDailyDigestErased,
   markMemberHistoryDeleted,
 } from '../ai-assistant/member-memory';
 
@@ -93,7 +94,7 @@ export class PrivacyRuntime extends BotModuleHandler {
    */
   private async collectSummary(botId: string, telegramId: number): Promise<string | null> {
     const memoryScope = { botId, userId: String(telegramId) };
-    const [profile, warns, aiHistory, support, activity, memberState, aiProfiles, aiMessages, aiSummaries, gameConversations] = await Promise.all([
+    const [profile, warns, aiHistory, support, activity, memberState, aiProfiles, aiMessages, aiSummaries, aiDailyStats, gameConversations] = await Promise.all([
       this.prisma.botUser.findUnique({
         where: { botId_telegramId: { botId, telegramId: BigInt(telegramId) } },
       }),
@@ -107,6 +108,7 @@ export class PrivacyRuntime extends BotModuleHandler {
       this.prisma.aiMemberProfile.count({ where: memoryScope }),
       this.prisma.aiChatMessage.count({ where: memoryScope }),
       this.prisma.aiContextSummary.count({ where: memoryScope }),
+      this.prisma.aiDailyStat.count({ where: memoryScope }),
       GameMemory.count(botId, memoryScope.userId),
     ]);
 
@@ -120,6 +122,7 @@ export class PrivacyRuntime extends BotModuleHandler {
       aiProfiles === 0 &&
       aiMessages === 0 &&
       aiSummaries === 0 &&
+      aiDailyStats === 0 &&
       gameConversations === 0
     ) {
       return null;
@@ -134,6 +137,7 @@ export class PrivacyRuntime extends BotModuleHandler {
       aiProfiles > 0 ? `• <b>AI member profiles</b>: ${aiProfiles}` : null,
       aiMessages > 0 ? `• <b>AI group chat context</b>: ${aiMessages} message(s)` : null,
       aiSummaries > 0 ? `• <b>AI conversation summaries</b>: ${aiSummaries}` : null,
+      aiDailyStats > 0 ? `• <b>AI daily activity stats</b>: ${aiDailyStats} day(s)` : null,
       gameConversations > 0 ? `• <b>AI game conversations</b>: ${gameConversations}` : null,
       support > 0 ? `• <b>Support messages</b>: ${support}` : null,
       activity > 0 ? `• <b>Activity records</b>: ${activity}` : null,
@@ -152,12 +156,15 @@ export class PrivacyRuntime extends BotModuleHandler {
     await GameMemory.erase(botId, memoryScope.userId, async () => {
       markChatSummariesErased(botId);
       markConversationSummariesErased(botId, memoryScope.userId);
+      markDailyDigestErased(botId);
       try {
         await this.prisma.$transaction([
           markMemberHistoryDeleted(this.prisma, botId, memoryScope.userId),
           this.prisma.aiMemberProfile.deleteMany({ where: memoryScope }),
           this.prisma.aiChatMessage.deleteMany({ where: memoryScope }),
           this.prisma.aiContextSummary.deleteMany({ where: { botId, userId: { in: [memoryScope.userId, ''] } } }),
+          this.prisma.aiDailyStat.deleteMany({ where: memoryScope }),
+          this.prisma.aiDailyNote.deleteMany({ where: { botId } }),
           this.prisma.botUser.deleteMany({ where: scope }),
           this.prisma.chatWarn.deleteMany({ where: scope }),
           this.prisma.aiChatHistory.deleteMany({ where: scope }),
@@ -170,6 +177,7 @@ export class PrivacyRuntime extends BotModuleHandler {
       } finally {
         markChatSummariesErased(botId);
         markConversationSummariesErased(botId, memoryScope.userId);
+        markDailyDigestErased(botId);
       }
       return true;
     });
